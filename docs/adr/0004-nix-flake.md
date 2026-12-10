@@ -49,6 +49,29 @@ structurally.
 - Reproducibility of verdicts additionally rests on: locked file hashes
   (open-pdd spec-lock), the receipt, and the replay command from M7.
 
+## Frama-C: source build, licensing, and CI staging
+
+- Frama-C is not packaged by nixpkgs, so the flake builds it from the
+  pinned source tarball (the same archive opam publishes,
+  `frama-c-33.0-Arsenic.tar.gz`, hash in `toolchain/versions.env`) using
+  an opam-based derivation with the nixpkgs OCaml toolchain.
+- The opam-based build resolves OCaml dependencies from opam.ocaml.org,
+  so it is pinned but not fully hermetic. Verdict-bearing runs still get
+  a fixed Frama-C version and a checked source hash; a future milestone
+  may vendor the dependency closure for full hermeticity.
+- Licence: Frama-C is LGPL-2.1. FVA never links it — the tool layer
+  invokes the `frama-c` CLI as a separate process — so FVA's own Apache-2.0
+  code is unaffected and the "open source, self-hostable, offline"
+  requirements hold (non-negotiable 4). The same reasoning covers CBMC
+  (BSD-style) and the solvers.
+- CI staging: `nix flake check --no-build` evaluates every derivation
+  (including Frama-C's) on every push; building the full devShell closure
+  (the Frama-C source build takes tens of minutes on shared runners) is
+  not done per push. It runs when M2 needs Frama-C for real, and in this
+  sandbox `scripts/install-tools.sh` provides the same pinned version via
+  opam. This is a build-time staging decision, not a weakening of any
+  gate: the flake remains the pinned toolchain of record.
+
 ## Consequences
 
 - The flake is a shipped, CI-checked artifact even though this sandbox cannot
