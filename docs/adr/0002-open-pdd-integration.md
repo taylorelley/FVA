@@ -29,9 +29,11 @@ copies.
 
 (append-only; newest first)
 
-- `87041b5a050d7041c37a9c694d3c01f7ea9c4418` — open-pdd PR #8: `[backend]`
-  config section + optional domain profile (generic default, do-278a opt-in).
-- (in flight) Backend trait + Verus refactor (PR 2), Kani backend (PR 3).
+- `43fe88c0c4cd956a6eb817a0d4d3146af925424a` — open-pdd PRs #8-#10:
+  `[backend]` config + generic/do-278a profiles (#8), Backend trait with
+  Verus moved behind it (#9), Kani backend with the generic ring-buffer
+  example proved end to end in CI (#10).
+- (in flight) C backend: Frama-C/WP + CBMC (M2).
 
 ## Consequences
 
