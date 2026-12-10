@@ -82,7 +82,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install pinned tools (quick mode: Tier A only)
+      - name: "Install pinned tools (quick mode: Tier A only)"
         run: FVA_TOOLS_QUICK=1 bash scripts/install-tools.sh
       - name: Smoke-check Tier A tool versions
         run: |
