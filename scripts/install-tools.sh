@@ -73,7 +73,7 @@ install_rust_toolchain() { # $1 = toolchain spec
     log "rust toolchain $1: present"
   else
     log "rust toolchain $1: installing"
-    rustup toolchain install "$1" --profile minimal -q
+    rustup toolchain install "$1" --profile minimal
   fi
 }
 
