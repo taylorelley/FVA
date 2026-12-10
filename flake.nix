@@ -2,34 +2,56 @@
 #
 # Pins every prover, solver and analyser FVA uses (BUILD_BRIEF.md
 # non-negotiable 6: reproducible). toolchain/versions.env is the single
-# source of truth; the pins below MUST match it (the CI nix-flake job
-# greps both files to catch drift).
+# source of truth: it is parsed at eval time below, so the flake cannot
+# drift from the pins scripts/install-tools.sh sources.
 #
-# Environments without Nix use scripts/install-tools.sh instead, which
-# installs the same pinned versions (docs/adr/0004-nix-flake.md).
+# Environments without Nix use scripts/install-tools.sh instead
+# (docs/adr/0004-nix-flake.md). Verdict-bearing runs in a Nix-capable
+# environment MUST use this flake.
 {
   description = "FVA (Formal Verification Agent) toolchain: Verus, Kani, Frama-C, CBMC, Z3, cvc5, Alt-Ergo";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    # rust-overlay provides rust-bin: the exact Rust toolchains Verus
+    # (1.99.1) and Kani (nightly-2026-08-21) require, plus the stable one
+    # for the FVA workspace. The M0 plan named flake-utils; rust-overlay
+    # is what actually pins per-version toolchains (ADR-0004).
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
 
-  outputs = { nixpkgs, rust-overlay, ... }:
+  outputs = { self, nixpkgs, rust-overlay, ... }:
     let
-      systems = [ "x86_64-linux" "aarch64-linux" ];
+      # x86_64-linux only for M0: the Verus and Kani release binaries are
+      # x86_64. Other systems can be added when a need appears.
+      systems = [ "x86_64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f system);
-      # Pins — keep in sync with toolchain/versions.env.
-      verusRelease = "0.2026.11.02.8bf68ee";
-      verusSha256 = "f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c";
-      verusToolchain = "1.99.1";
-      kaniRelease = "0.68.0";
-      kaniSha256 = "32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3";
-      kaniNightly = "nightly-2026-08-21";
-      rustWorkspaceVersion = "1.100.1";
+
+      # --- toolchain/versions.env, parsed (single source of truth) ---
+      # Plain KEY=VALUE lines; comments and blank lines are dropped.
+      # Values are taken verbatim (versions, hex/SRI hashes, toolchain
+      # specs). Keys must match ^[A-Za-z_][A-Za-z0-9_]*=.
+      envLines =
+        builtins.filter (line: builtins.match "^([A-Za-z_][A-Za-z0-9_]*)=" line != null)
+        (builtins.split "\n" (builtins.readFile ./toolchain/versions.env));
+      envPair = line:
+        let m = builtins.match "^([A-Za-z_][A-Za-z0-9_]*)=(.*)$" line;
+        in
+        {
+          name = builtins.elemAt m 0;
+          value = builtins.elemAt m 1;
+        };
+      env = builtins.listToAttrs (map envPair envLines);
+
+      verusRelease = env.VERUS_RELEASE;
+      verusSha256 = env.VERUS_SHA256_X86_LINUX_SRI;
+      verusRustVersion = builtins.elemAt (builtins.match "([0-9]+\\.[0-9]+\\.[0-9]+)-.*" env.VERUS_RUST_TOOLCHAIN) 0;
+      kaniRelease = env.KANI_RELEASE;
+      kaniSha256 = env.KANI_SHA256_X86_LINUX_SRI;
+      kaniNightlyDate = builtins.elemAt (builtins.match "nightly-([0-9]+-[0-9]+-[0-9]+)" env.KANI_NIGHTLY) 0;
     in
     {
       devShells = forAllSystems (system:
@@ -38,11 +60,14 @@
             inherit system;
             overlays = [ rust-overlay.overlays.default ];
           };
-          rustForVerus = pkgs.rust-bin.stable.${verusToolchain}.default;
-          rustForKani = pkgs.rust-bin.nightly.${kaniNightly#nightly-}.default;
-          rustWorkspace = pkgs.rust-bin.stable.${rustWorkspaceVersion}.default;
-          # Verus: pinned GitHub release, self-contained directory (x86_64
-          # only — Verus publishes no other platform binary).
+          rustWorkspace = pkgs.rust-bin.stable.${env.RUST_WORKSPACE_VERSION}.default;
+          rustForVerus = pkgs.rust-bin.stable.${verusRustVersion}.default;
+          rustForKani = pkgs.rust-bin.nightly.${kaniNightlyDate}.default;
+
+          # Verus: pinned GitHub release, self-contained directory
+          # (x86_64 only — Verus publishes no other platform binary).
+          # The zip unpacks to verus-x86-linux/; its contents become
+          # $out/verus and the main binaries are linked into $out/bin.
           verus = pkgs.stdenvNoCC.mkDerivation {
             pname = "verus";
             version = verusRelease;
@@ -50,22 +75,34 @@
               url = "https://github.com/verus-lang/verus/releases/download/release/${verusRelease}/verus-${verusRelease}-x86-linux.zip";
               sha256 = verusSha256;
             };
-            dontUnpack = false;
+            # fetchzip already unpacked the zip; $src is the store dir
+            # holding verus-x86-linux/. Reference it directly so nothing
+            # depends on unpackPhase semantics.
+            dontUnpack = true;
             buildPhase = "true";
             installPhase = ''
               runHook preInstall
-              mkdir -p "$out"
-              cp -r . "$out/verus"
-              mkdir -p "$out/bin"
-              for b in verus cargo-verus rust_verify; do
-                [ -x "$out/verus/$b" ] && ln -s "$out/verus/$b" "$out/bin/$b"
+              mkdir -p "$out/verus" "$out/bin"
+              cp -r "$src/verus-x86-linux/." "$out/verus/"
+              for b in verus cargo-verus rust_verify z3; do
+                if [ -x "$out/verus/$b" ]; then
+                  ln -s "$out/verus/$b" "$out/bin/$b"
+                fi
               done
               runHook postInstall
             '';
+            meta = with pkgs.lib; {
+              description = "Verus verifier (pinned release binary, x86_64-linux)";
+              platforms = [ "x86_64-linux" ];
+            };
           };
-          # Kani distribution: kani-driver and the goto/cbmc tools. The
-          # `cargo kani` wrapper is built from the pinned source tag by
-          # scripts/install-tools.sh (the release tarball does not ship it).
+
+          # Kani distribution: kani-driver and friends. The `cargo kani`
+          # wrapper is built from the pinned source tag by
+          # scripts/install-tools.sh (the release tarball does not ship
+          # it). cbmc/goto-* are NOT linked into $out/bin on purpose: the
+          # distribution CBMC is authoritative for M2 and kani-driver
+          # finds its bundled copies relative to its own install dir.
           kani = pkgs.stdenvNoCC.mkDerivation {
             pname = "kani";
             version = kaniRelease;
@@ -77,25 +114,27 @@
             buildPhase = "true";
             installPhase = ''
               runHook preInstall
-              mkdir -p "$out"
-              cp -r . "$out/kani"
-              mkdir -p "$out/bin"
-              for b in kani-driver kani-compiler kani-cov cbmc goto-cc goto-analyzer goto-instrument; do
-                [ -x "$out/kani/bin/$b" ] && ln -s "$out/kani/bin/$b" "$out/bin/$b"
+              mkdir -p "$out/kani" "$out/bin"
+              cp -r . "$out/kani/"
+              for b in kani-driver kani-compiler kani-cov; do
+                if [ -x "$out/kani/bin/$b" ]; then
+                  ln -s "$out/kani/bin/$b" "$out/bin/$b"
+                fi
               done
               runHook postInstall
             '';
+            meta = with pkgs.lib; {
+              description = "Kani Rust model checker (pinned release binaries, x86_64-linux)";
+              platforms = [ "x86_64-linux" ];
+            };
           };
-        in
-        {
-          default = pkgs.mkShell {
+
+          devShell = pkgs.mkShell {
             packages = [
               rustWorkspace
               rustForVerus
               rustForKani
               pkgs.nodejs_20
-              verus
-              kani
               pkgs.frama-c
               pkgs.cbmc
               pkgs.z3
@@ -105,14 +144,26 @@
               pkgs.gcc
               pkgs.clang
               pkgs.git
-            ];
+            ] ++ pkgs.lib.optionals (system == "x86_64-linux") [ verus kani ];
             shellHook = ''
               export VERUS_HOME="${verus}/verus"
               export KANI_HOME="${kani}/kani"
-              # Verus requires its pinned toolchain; Kani requires its nightly.
-              export RUSTUP_TOOLCHAIN=""
+              echo "FVA toolchain (nix develop): verus ${verusRelease}, kani ${kaniRelease},"
+              echo "frama-c/cbmc/z3/cvc5/alt-ergo/afl++ from nixos-25.11."
+              echo "Verus wants Rust ${verusRustVersion}; Kani wants nightly ${kaniNightlyDate}."
+              echo "rustc/cargo on PATH come from rust-bin (workspace ${env.RUST_WORKSPACE_VERSION})."
             '';
           };
-        });
+        in
+        {
+          default = devShell;
+        }
+      );
+
+      # `nix flake check --no-build` evaluates this without building the
+      # (heavy) toolchain; the CI nix-flake job also runs `nix develop -c true`.
+      checks = forAllSystems (system: {
+        toolchain-env = self.devShells.${system}.default;
+      });
     };
 }

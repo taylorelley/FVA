@@ -23,7 +23,10 @@ option). BUILD_BRIEF.md §5 M0 fixes the monorepo layout: `crates/`,
     quickstart, status.
 - Rust edition 2021, stable toolchain (1.100.1 validated in CI).
 - Node.js >= 20 (Node 20.19 validated).
-- Licence Apache-2.0 throughout, matching open-pdd and the root LICENSE.
+- Licence Apache-2.0 throughout, matching open-pdd. The repository
+  initially shipped an MIT placeholder LICENSE (predating the brief);
+  M0 replaced it with the Apache-2.0 text per BUILD_BRIEF §4 ("Licence:
+  Apache-2.0, matching open-pdd"). Recorded here for the audit trail.
 
 ## Consequences
 

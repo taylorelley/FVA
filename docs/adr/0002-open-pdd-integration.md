@@ -29,7 +29,9 @@ copies.
 
 (append-only; newest first)
 
-- (pending M1 merge) — Backend trait + generic profile + Kani backend.
+- `87041b5a050d7041c37a9c694d3c01f7ea9c4418` — open-pdd PR #8: `[backend]`
+  config section + optional domain profile (generic default, do-278a opt-in).
+- (in flight) Backend trait + Verus refactor (PR 2), Kani backend (PR 3).
 
 ## Consequences
 
