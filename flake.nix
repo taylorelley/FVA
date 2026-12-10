@@ -66,6 +66,11 @@
           pkgs = import nixpkgs {
             inherit system;
             overlays = [ rust-overlay.overlays.default ];
+            # Alt-Ergo is classified unfree in nixpkgs (CECILL-family
+            # licence). FVA invokes it as a separate solver process under
+            # Frama-C/WP and never links it; the licence analysis and the
+            # decision are recorded in docs/adr/0005-tool-licences.md.
+            config.allowUnfreePredicate = pkg: (pkgs.lib.getName pkg) == "alt-ergo";
           };
           rustWorkspace = pkgs.rust-bin.stable.${env.RUST_WORKSPACE_VERSION}.default;
           rustForVerus = pkgs.rust-bin.stable.${verusRustVersion}.default;
