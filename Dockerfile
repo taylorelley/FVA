@@ -16,10 +16,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-# Node.js 20 (the harness floor), from NodeSource.
-RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs \
-    && rm -rf /var/lib/apt/lists/*
+# Node.js 20 (the harness floor), from the official tarball (the
+# NodeSource apt repo proved flaky in image builds).
+RUN curl -fsSL https://nodejs.org/dist/v20.19.2/node-v20.19.2-linux-x64.tar.xz \
+      | tar -xJ -C /usr/local --strip-components=1 \
+    && node --version && npm --version
 
 # Rust (stable) for the workspace and the pinned open-pdd.
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo

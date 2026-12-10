@@ -4,3 +4,7 @@ dist/
 .verus/
 *.log
 .fva/
+# Generated gate results and replay artefacts are evidence, reproducible
+# from the ledger + pins; never commit them.
+pdd/results/
+replay-report.json

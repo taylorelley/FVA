@@ -129,6 +129,10 @@ fn token_flow_allows_lock_and_rejects_wrong_action() {
     assert!(err.contains("refused"), "{err}");
 }
 
+/// Reproduction needs the provers (the replay re-runs every gate), so
+/// this rides with `integration-provers` and runs on the
+/// toolchain-equipped CI job.
+#[cfg(feature = "integration-provers")]
 #[test]
 fn export_then_replay_reproduces_every_verdict() {
     // M7 acceptance: a reviewer reproduces every verdict in an exported
