@@ -35,9 +35,10 @@ const OPEN_PDD = process.env.OPEN_PDD_BIN;
 const BUGGY = "if self.count <= CAP {";
 const FIXED = "if self.count < CAP {";
 
-/** A unified diff for exactly one line change, with real context. */
-function singleLineDiff(file: string, from: string, to: string): string {
-  const lines = readFileSync(file, "utf-8").split("\n");
+/** A unified diff for exactly one line change, with real context.
+ *  `readPath` is where the file is; `file` is the diff's a/b path. */
+function singleLineDiff(readPath: string, file: string, from: string, to: string): string {
+  const lines = readFileSync(readPath, "utf-8").split("\n");
   const idx = lines.findIndex((l) => l.includes(from));
   if (idx < 0) throw new Error(`line not found in ${file}: ${from}`);
   const ctxStart = Math.max(0, idx - 3);
@@ -96,7 +97,7 @@ function recordedModel(ringPath: string) {
     fauxAssistantMessage("code_defect\nThe full check is off by one; a ninth byte is stored."),
     fauxAssistantMessage(
       "```diff\n" +
-        singleLineDiff("src/ring.rs", BUGGY, FIXED) +
+        singleLineDiff(ringPath, "src/ring.rs", BUGGY, FIXED) +
         "```\n" +
         "Restore the strict full check so a write to a full buffer is refused.",
     ),

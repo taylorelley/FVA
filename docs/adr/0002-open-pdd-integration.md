@@ -29,11 +29,12 @@ copies.
 
 (append-only; newest first)
 
-- `43fe88c0c4cd956a6eb817a0d4d3146af925424a` — open-pdd PRs #8-#10:
+- `3dfc81c2578fe4f3df46cb24e0abcc07b1139927` — open-pdd PRs #8-#11:
   `[backend]` config + generic/do-278a profiles (#8), Backend trait with
   Verus moved behind it (#9), Kani backend with the generic ring-buffer
-  example proved end to end in CI (#10).
-- (in flight) C backend: Frama-C/WP + CBMC (M2).
+  example proved end to end in CI (#10), C backends (Frama-C/WP + CBMC)
+  with the c-ring-buffer example proved in CI (#11).
+- (in flight) open-pdd PR #12: library target for pinned-rev embedding.
 
 ## Consequences
 
