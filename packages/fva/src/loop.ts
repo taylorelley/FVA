@@ -129,6 +129,14 @@ export async function proveProject(opts: ProveOptions): Promise<ProveResult> {
         `Apply repair ${ob.pendingRepair.id} to ${ob.id}: ${draft.rationale.slice(0, 400)}`,
       );
       const decision = await opts.gate.decide(approval);
+      // The harness owns the audit trail: record the gate's decision in
+      // the ledger whatever the decision source was (a gate that already
+      // recorded it is fine — deciding twice is an error we ignore).
+      try {
+        if (!approval.decidedAt) ledger.decideApproval(approval.id, decision);
+      } catch {
+        /* already decided */
+      }
       if (decision !== "yes") {
         ledger.save(`repair for ${ob.id} refused (approval defaults to no)`);
         ob.status = "failed"; // stays failed; nothing was applied
