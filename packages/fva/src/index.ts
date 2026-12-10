@@ -7,6 +7,7 @@ export const VERSION = "0.1.0";
 
 export * from "./budget.js";
 export * from "./changeRequests.js";
+export * from "./assess.js";
 export * from "./config.js";
 export * from "./gates.js";
 export * from "./greenfield.js";
@@ -15,4 +16,5 @@ export * from "./prcheck.js";
 export * from "./loop.js";
 export * from "./model.js";
 export * from "./repair.js";
+export * from "./review.js";
 export * from "./triage.js";

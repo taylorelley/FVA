@@ -183,3 +183,78 @@ jobs:
         env:
           OPEN_PDD_BIN: /home/runner/.cargo/bin/open-pdd
         run: cargo test -p fva-mcp --features integration
+
+  legacy-assess:
+    name: M6 legacy assessment — uriparser quick scan under 10 minutes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache the opam root
+        uses: actions/cache@v4
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-frama-c-33-v2
+      - name: Install pinned Frama-C (opam)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq opam
+          if ! opam switch list --short | grep -qx frama; then
+            opam init --disable-sandboxing --bare -q
+            opam switch create frama 4.14.2 -y
+          fi
+          eval "$(opam env --switch=frama)"
+          if ! frama-c --version >/dev/null 2>&1; then
+            OPAMSWITCH=frama opam install -y --confirm-level=unsafe-yes frama-c.33.0
+          fi
+          echo "$HOME/.opam/frama/bin" >> "$GITHUB_PATH"
+          frama-c --version
+      - name: Clone the target library at the pinned rev
+        run: |
+          set -euo pipefail
+          . ./toolchain/versions.env
+          git clone -q https://github.com/uriparser/uriparser.git /tmp/uriparser
+          git -C /tmp/uriparser checkout -q "$URIPARSER_REV"
+          # Materialise the cmake-generated config header conservatively
+          # (features off), as the assessor does when no build system runs.
+          mkdir -p /tmp/fc-includes
+          {
+            echo '#if !defined(URI_CONFIG_H)'
+            echo '#  define URI_CONFIG_H 1'
+            echo '#  define PACKAGE_VERSION "assessment"'
+            echo '#endif /* !defined(URI_CONFIG_H) */'
+          } > /tmp/fc-includes/UriConfig.h
+      - name: Quick scan (first results must land in under 10 minutes)
+        run: |
+          set -euo pipefail
+          eval "$(opam env --switch=frama)"
+          export PATH="$HOME/.opam/frama/bin:$PATH"
+          npm ci
+          npm run build --workspace @fva/harness
+          start=$(date +%s)
+          node packages/fva/dist/cli.js assess \
+            --target /tmp/uriparser --depth quick \
+            --entry uriParseSingleUriA \
+            --include "-Iinclude -Isrc" \
+            --extra-include /tmp/fc-includes \
+            --root "$PWD" --json > /tmp/trustmap.json
+          elapsed=$(( $(date +%s) - start ))
+          echo "quick scan elapsed: ${elapsed}s"
+          test "$elapsed" -lt 600
+      - name: Trust Map is honest (levels stated, no functional-correctness claims)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          m = json.load(open("/tmp/trustmap.json"))
+          assert m["depth"] == "quick"
+          assert m["rows"], "no trust map rows"
+          for r in m["rows"]:
+              assert r["level"] in ("absence-of-runtime-errors", "functional-correctness", "unverified"), r
+              if r["level"] != "functional-correctness":
+                  assert "runtime-error" in r["level"] or r["level"] == "unverified"
+          # Quick depth never claims functional correctness.
+          assert all(r["level"] != "functional-correctness" for r in m["rows"])
+          print("trust map OK:", len(m["rows"]), "rows")
+          PY

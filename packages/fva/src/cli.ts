@@ -13,6 +13,14 @@ import { Ledger } from "./ledger.js";
 import { setupModel, setupFauxModel } from "./model.js";
 import { proveProject } from "./loop.js";
 import { prCheckMain } from "./prcheck.js";
+import {
+  Depth,
+  runEva,
+  trustMapFromEva,
+  writeAssessArtifacts,
+  EvaSummary,
+} from "./assess.js";
+import { readCandidates, writeCandidates, decideCandidate } from "./review.js";
 
 const USAGE = `fva: the Formal Verification Agent harness
 
@@ -23,6 +31,10 @@ Usage:
   fva approve <id> --yes|--no [--root <dir>]
   fva approvals [--root <dir>] [--json]
   fva pr-check --config <dir> --base-dir <dir> [--json]
+  fva assess --target <dir> --depth quick|standard|deep [--entry <fn>]...
+             [--include <args>] [--root <dir>] [--json]
+  fva review [--root <dir>] [--json]
+  fva review <CAND-ID> --promote|--reject|--suspicious [--root <dir>]
   fva --version | --help
 
 --model-stub replays a recorded model (JSON list of assistant messages);
@@ -168,9 +180,112 @@ async function main(): Promise<void> {
       process.exit(code);
       return;
     }
+    case "assess": {
+      const target = typeof flags.target === "string" ? flags.target : null;
+      if (!target) throw new Error("assess needs --target <dir>");
+      const depth = (typeof flags.depth === "string" ? flags.depth : "quick") as Depth;
+      if (!["quick", "standard", "deep"].includes(depth)) {
+        throw new Error(`unknown depth ${depth}`);
+      }
+      const entries = flags._positional
+        ? String(flags._positional).split(/\s+/)
+        : collectEntries(flags);
+      if (!entries.length) {
+        throw new Error("assess needs at least one --entry <fn> (a public API function)");
+      }
+      const includeArgs = typeof flags.include === "string" ? flags.include : "";
+      const perRun = depth === "quick" ? 240 : depth === "standard" ? 600 : 1800;
+      const summaries: EvaSummary[] = [];
+      for (const entry of entries) {
+        // Quick depth reports each entry as it finishes: first results in
+        // minutes, not after the whole library (design-spec.md §8).
+        const s = runEva(
+          {
+            targetDir: target,
+            entryPoints: entries,
+            includeArgs,
+            extraIncludes: extraIncludes(flags),
+            perRunTimeoutSecs: perRun,
+          },
+          entry,
+        );
+        summaries.push(s);
+        if (!flags.json) {
+          console.log(
+            `${entry}: ${s.failed || s.timedOut ? "UNVERIFIED" : s.alarms > 0 ? "runtime-error candidates" : "no alarms"} ` +
+              `(${s.functionsAnalyzed}/${s.functionsTotal} functions, level: absence-of-runtime-errors)`,
+          );
+        }
+      }
+      const map = trustMapFromEva(target, depth, summaries);
+      writeAssessArtifacts(root, summaries, map);
+      if (flags.json) {
+        console.log(JSON.stringify(map, null, 2));
+      } else {
+        console.log(`trust map: ${map.rows.length} rows written to .fva/assess/trustmap.json`);
+        for (const n of map.notes) console.log(`note: ${n}`);
+      }
+      return;
+    }
+    case "review": {
+      const pos = typeof flags._positional === "string" ? String(flags._positional).split(/\s+/) : [];
+      if (!pos.length) {
+        const candidates = readCandidates(root);
+        if (flags.json) {
+          console.log(JSON.stringify(candidates, null, 2));
+        } else {
+          if (!candidates.length) console.log("(no candidates — run fva assess first)");
+          for (const c of candidates) {
+            console.log(
+              `${c.id} [${c.origin}] ${c.decision ?? "PENDING"}${c.falsified ? " FALSIFIED" : ""}: ${c.statement.slice(0, 100)}`,
+            );
+          }
+        }
+        return;
+      }
+      const id = pos[0];
+      const decision = flags.promote ? "promoted" : flags.reject ? "rejected" : flags.suspicious ? "suspicious" : null;
+      if (!decision) throw new Error(`review ${id} needs --promote, --reject or --suspicious`);
+      // Promotion into a spec proposal is a human-gated action; the CLI
+      // records the decision, and promoting runs through the ledger's
+      // approval record (default no).
+      const ledger = new Ledger(root, typeof flags.config === "string" ? flags.config : root);
+      if (decision === "promoted") {
+        const approval = ledger.requestApproval("promote_candidate", `${id}: promote to a spec proposal`);
+        const decided = ledger.approvalDecision(approval.id);
+        if (decided !== "yes") {
+          console.log(`${id}: promotion refused (approval defaults to no; decide with fva approve ${approval.id} --yes)`);
+          return;
+        }
+      }
+      decideCandidate(root, id, decision);
+      console.log(`${id}: ${decision}`);
+      return;
+    }
     default:
       throw new Error(`unknown command ${command || "(none)"}\n\n${USAGE}`);
   }
+}
+
+function collectEntries(flags: Record<string, string | boolean>): string[] {
+  // --entry may repeat; the parser keeps the last value per key, so the
+  // raw argv is scanned for every occurrence.
+  const out: string[] = [];
+  const argv = process.argv;
+  for (let i = 0; i < argv.length - 1; i++) {
+    if (argv[i] === "--entry") out.push(argv[i + 1]);
+  }
+  return out;
+}
+
+function extraIncludes(flags: Record<string, string | boolean>): string[] {
+  const out: string[] = [];
+  const argv = process.argv;
+  for (let i = 0; i < argv.length - 1; i++) {
+    if (argv[i] === "--extra-include") out.push(argv[i + 1]);
+  }
+  void flags;
+  return out;
 }
 
 /** A recorded model stub: JSON list of assistant texts. */
