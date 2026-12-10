@@ -80,10 +80,12 @@ requirements-based tests) and mutate (4/4 mutants caught).
 ## 5. The harness
 
 ```sh
-fva init                                   # .fva/config.json + secret
-fva prove --config examples/rust-generic   # gates + triage + repair loop
-fva status                                 # ledger state, budgets
-fva approvals                              # pending human decisions
+# The harness CLI is a workspace bin; from a source checkout run it via
+# node (or `npm link` in packages/fva to get `fva` on PATH):
+node packages/fva/dist/cli.js init                                   # .fva/config.json + secret
+node packages/fva/dist/cli.js prove --config examples/rust-generic   # gates + triage + repair loop
+node packages/fva/dist/cli.js status                                 # ledger state, budgets
+node packages/fva/dist/cli.js approvals                              # pending human decisions
 ```
 
 The model endpoint is any OpenAI-compatible server (vLLM, Ollama,
@@ -97,7 +99,7 @@ evidence export — without an explicit decision.
 - **MCP**: `fva-mcp serve` (stdio). Tools: `fva_check`, `fva_prove`
   (read-only); `fva_lock`, `fva_apply_repair`, `fva_export_evidence`
   (approval token required).
-- **Workbench**: `node packages/fva-workbench/dist/server.js --root . --port 8484`
+- **Workbench**: `node packages/fva-workbench/dist/server.js --root <project> --port 8484`
   → Trust Map, obligation board, review queue, assumption register
   (keyboard-first; status is icon + text, never colour alone).
 - **VS Code**: open `packages/fva-vscode` and Run Extension; gutter
