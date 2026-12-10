@@ -1,0 +1,12 @@
+{
+  "verdict": "failed",
+  "prover": {"name": "kani", "version": "0.68.0"},
+  "assumptions": [],
+  "coverage": {"summary": "4 harnesses, bounded to depth 8"},
+  "log_path": "examples/rust-generic/pdd/results/verify-output.txt",
+  "counterexample": {
+    "input": "write to a full buffer returns true",
+    "trace": "harness proof_write: count = 9 after the ninth write",
+    "replayable_test": "examples/rust-generic/tests/capture.rs"
+  }
+}

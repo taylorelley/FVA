@@ -11,11 +11,15 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "gen-schema": "json2ts -i ../../schema/result.schema.json -o src/schema.ts"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
     "typescript": "^5.6.0",
-    "vitest": "^2.1.0"
+    "vitest": "^2.1.0",
+    "json-schema-to-typescript": "^15.0.0",
+    "ajv": "^8.12.0",
+    "ajv-formats": "^3.0.0"
   }
 }

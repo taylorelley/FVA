@@ -1,0 +1,7 @@
+{
+  "verdict": "unknown",
+  "prover": {"name": "frama-c", "version": "33.0"},
+  "assumptions": ["Alt-Ergo decided the goals it ran"],
+  "coverage": {"summary": "15 of 16 goals proved; 1 undecided (timeout)"},
+  "log_path": "examples/c-ring-buffer/pdd/results/verify-output.txt"
+}

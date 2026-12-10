@@ -1,0 +1,7 @@
+{
+  "verdict": "timeout",
+  "prover": {"name": "cbmc", "version": "6.6.0"},
+  "assumptions": [],
+  "coverage": {"summary": "harness proof_read exceeded the run budget"},
+  "log_path": "examples/rust-generic/pdd/results/verify-output.txt"
+}

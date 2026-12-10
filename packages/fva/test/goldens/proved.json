@@ -1,0 +1,8 @@
+{
+  "verdict": "proved",
+  "prover": {"name": "verus", "version": "0.2026.11.02.8bf68ee"},
+  "assumptions": ["TCB-01: vstd prelude contracts"],
+  "coverage": {"summary": "22 verified, 0 errors (flight-plan-validator)"},
+  "log_path": "examples/flight-plan-validator/pdd/results/verify-output.txt",
+  "gates": [{"gate": "verify", "status": "pass", "summary": "22 verified, 0 errors"}]
+}

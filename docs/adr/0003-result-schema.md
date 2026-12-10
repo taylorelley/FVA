@@ -18,14 +18,26 @@ the schema is the only shape a verdict may travel in.
   `verdict`, `prover` {`name`, `version`}, `assumptions` (array),
   `coverage`, `log_path`; `counterexample` required when verdict is
   `failed`.
-- Rust types are generated at build time (typify or equivalent) into
-  `crates/fva-schema`; TypeScript types via json-schema-to-typescript into
-  `packages/fva/src/schema.ts`. Generated files are checked in for review
-  but never hand-edited; CI fails if regenerating produces a diff (drift
-  check).
+- Rust types are generated at build time by typify's import macro
+  (`typify::import_types!` in `crates/fva-schema/src/lib.rs`): the schema
+  file is read at compile time, so generated types CANNOT drift from the
+  schema — a schema change forces regeneration at build time. (This
+  supersedes the checked-in-generated-file plan: drift checks become
+  structurally unnecessary. The conditional rule "failed requires a
+  counterexample" is not expressible in a form typify supports, so
+  `fva_schema::validate` enforces it and the tests cover it.)
+- TypeScript types via json-schema-to-typescript (`npm run
+  gen-schema` in `packages/fva`) into `src/schema.ts`; the file is checked
+  in (it is reviewable source) and CI fails if regenerating produces a
+  diff (drift check). `src/validate.ts` mirrors the Rust validator
+  (ajv + the same conditional rule); both languages are tested against
+  the same goldens (`packages/fva/test/goldens/`).
 - Every adapter test validates its output against the schema with a
-  validator (Rust: jsonschema crate; TS: ajv), and golden files record
-  one canonical example per verdict.
+  validator (Rust: jsonschema crate via `fva_schema::validate`; TS: ajv
+  via `validateResult`), and golden files record one canonical example
+  per verdict (proved, failed+counterexample, unknown, timeout) plus the
+  rejection cases (no prover identity, unknown verdict, failed without
+  counterexample).
 
 ## Consequences
 

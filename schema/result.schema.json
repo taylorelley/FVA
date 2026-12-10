@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fva.dev/schema/result.schema.json",
+  "title": "FVA prover result",
+  "description": "The one result shape every FVA adapter returns (BUILD_BRIEF.md section 4). A verdict is valid only with the identity of the prover that produced it; 'proved' never appears without it. Generated Rust and TypeScript types are checked in and drift-checked in CI (ADR-0003).",
+  "type": "object",
+  "required": [
+    "verdict",
+    "prover",
+    "assumptions",
+    "coverage",
+    "log_path"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": {
+      "description": "The fixed verdict vocabulary (design-spec.md section 5). 'Not attempted' and 'Assumed' are ledger states, not prover results.",
+      "enum": [
+        "proved",
+        "failed",
+        "unknown",
+        "timeout"
+      ]
+    },
+    "prover": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The prover or analyser, e.g. verus, kani, frama-c, cbmc. Adapters must not emit an empty name.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The pinned version that produced the result. Adapters must not emit an empty version.",
+          "type": "string"
+        }
+      }
+    },
+    "assumptions": {
+      "description": "Assumptions the verdict depends on (register entries, model limits). Never empty silently: an empty array means none were needed.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "summary"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "description": "What the verdict covers, honestly: e.g. '4 harnesses, bounded to depth 8', 'absence of runtime errors for the analysed functions'.",
+          "type": "string"
+        }
+      }
+    },
+    "log_path": {
+      "description": "Repo-relative path of the raw prover log for this result.",
+      "type": "string"
+    },
+    "counterexample": {
+      "description": "Required when verdict is 'failed'. The conditional rule cannot be expressed in a form typify supports, so fva_schema::validate enforces it and the golden tests cover it.",
+      "type": "object",
+      "required": [
+        "input"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "description": "The concrete input or state that falsifies the obligation.",
+          "type": "string"
+        },
+        "trace": {
+          "description": "Execution trace, where the prover provides one.",
+          "type": "string"
+        },
+        "replayable_test": {
+          "description": "Path of a test that replays the counterexample, when one was generated.",
+          "type": "string"
+        }
+      }
+    },
+    "gates": {
+      "description": "open-pdd gate results, when this result came from an open-pdd check run.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "gate",
+          "status"
+        ],
+        "properties": {
+          "gate": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "fail"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
