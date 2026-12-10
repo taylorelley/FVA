@@ -53,7 +53,14 @@ describe("Daikon location", () => {
       const status = cFrontendStatus(info);
       expect(status).toMatch(/Kvasir/);
     }
-    // A bogus tools dir finds nothing rather than inventing something.
-    expect(locateDaikon("/nonexistent-tools")).toBeNull();
+    // A bogus tools dir finds nothing rather than inventing something —
+    // unless DAIKON_HOME explicitly points somewhere (the override wins).
+    const saved = process.env.DAIKON_HOME;
+    delete process.env.DAIKON_HOME;
+    try {
+      expect(locateDaikon("/nonexistent-tools")).toBeNull();
+    } finally {
+      if (saved !== undefined) process.env.DAIKON_HOME = saved;
+    }
   });
 });
