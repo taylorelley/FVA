@@ -5,7 +5,7 @@
  * are recorded; suspicious candidates are reported as potential defects,
  * never silently proved.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Candidate } from "./assess.js";
 
@@ -20,7 +20,9 @@ export function readCandidates(root: string): Candidate[] {
 }
 
 export function writeCandidates(root: string, candidates: Candidate[]): void {
-  writeFileSync(candidatesPath(root), JSON.stringify(candidates, null, 2) + "\n");
+  const p = candidatesPath(root);
+  mkdirSync(join(p, ".."), { recursive: true });
+  writeFileSync(p, JSON.stringify(candidates, null, 2) + "\n");
 }
 
 export function decideCandidate(

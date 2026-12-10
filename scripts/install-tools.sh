@@ -13,6 +13,7 @@
 #     apt). Hard failure if a Tier A tool is missing and cannot be
 #     installed.
 #   Tier B (opt-in, FVA_TOOLS_C=1): the C analysis stack needed from M2 on
+#     and the Daikon distribution (hash-verified) for M6 standard depth.
 #     — Frama-C and Alt-Ergo via opam, cvc5 via apt. Detected and reported
 #     by default; installed only when explicitly requested, because the
 #     opam build takes a long time and nothing before M2 needs it.
@@ -231,6 +232,44 @@ install_c_stack() {
     log "alt-ergo: opam install failed; needed from M2 (WP) — use the flake"
 }
 
+# Daikon (M6 standard-depth candidate inference): the pinned distribution
+# from toolchain/versions.env, hash-verified. The C/C++ front end (Kvasir)
+# is built separately by the distribution's own `make kvasir` (a valgrind
+# build); without it Daikon runs on front-end traces only — recorded in
+# docs/change-requests/CR-001.
+install_daikon() {
+  local dhome="$TOOLS_DIR/daikon"
+  if [ -f "$dhome/daikon.jar" ] && have java; then
+    log "daikon: present ($dhome)"
+    return
+  fi
+  log "daikon: downloading $DAIKON_VERSION"
+  local tgz="$TOOLS_DIR/daikon-$DAIKON_VERSION.tar.gz"
+  curl -sSL --retry 3 -o "$tgz" "$DAIKON_URL" || {
+    log "daikon: download failed (the distribution has truncated in some networks); retry or use a mirror"
+    deferred+=("daikon (download)")
+    return
+  }
+  if [ -n "$DAIKON_SHA256" ]; then
+    echo "$DAIKON_SHA256  $tgz" | sha256sum -c - || {
+      log "daikon: SHA-256 mismatch — refusing to use it"
+      rm -f "$tgz"
+      deferred+=("daikon (hash)")
+      return
+    }
+  fi
+  if ! have java; then
+    log "daikon: installing a headless JRE (needed to run daikon.jar)"
+    DEBIAN_FRONTEND=noninteractive apt install -y -qq default-jre-headless ||
+      log "daikon: JRE install failed"
+  fi
+  rm -rf "$dhome"
+  mkdir -p "$dhome"
+  tar -xzf "$tgz" -C "$dhome" --strip-components=1
+  rm -f "$tgz"
+  log "daikon: installed at $dhome (C front end Kvasir: run 'make -C $dhome kvasir' separately)"
+}
+
 # Tier B status report (default mode): detect and report, install nothing.
 report_c_stack() {
   export OPAMROOT="${OPAMROOT:-$HOME/.opam}"
@@ -265,6 +304,7 @@ if [ "$QUICK" = "1" ]; then
   log "quick mode: Tier B (frama-c/alt-ergo/cvc5) and the cargo-kani build skipped"
 elif [ "${FVA_TOOLS_C:-0}" = "1" ]; then
   install_c_stack
+  install_daikon
 else
   report_c_stack
 fi

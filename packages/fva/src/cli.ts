@@ -18,8 +18,11 @@ import {
   runEva,
   trustMapFromEva,
   writeAssessArtifacts,
+  daikonCandidates,
   EvaSummary,
+  Candidate,
 } from "./assess.js";
+import { locateDaikon, runDaikonC, cFrontendStatus } from "./daikon.js";
 import { readCandidates, writeCandidates, decideCandidate } from "./review.js";
 
 const USAGE = `fva: the Formal Verification Agent harness
@@ -219,6 +222,36 @@ async function main(): Promise<void> {
       }
       const map = trustMapFromEva(target, depth, summaries);
       writeAssessArtifacts(root, summaries, map);
+
+      // Standard/deep depth: Daikon candidate inference through Kvasir
+      // when a driver is given and the front end is built. The failure
+      // mode is honest: a missing front end is reported, never faked.
+      if (depth !== "quick") {
+        const driver = typeof flags.driver === "string" ? flags.driver : null;
+        const daikon = locateDaikon();
+        if (!driver) {
+          map.notes.push("Daikon candidates skipped: no --driver <file> given for standard/deep depth");
+        } else if (!daikon) {
+          map.notes.push("Daikon not installed (Tier B: FVA_TOOLS_C=1 scripts/install-tools.sh)");
+        } else if (!daikon.kvasir) {
+          map.notes.push(cFrontendStatus(daikon));
+        } else {
+          const res = runDaikonC(daikon, {
+            targetDir: target,
+            driver,
+            sources: [],
+            cflags: typeof flags.include === "string" ? flags.include.split(" ").filter((x) => x.startsWith("-I")) : [],
+          });
+          if (res.ran && res.invariants.length) {
+            const existing = readCandidates(root);
+            const fresh = daikonCandidates(res.invariants, res.evidence, existing.length + 1);
+            writeCandidates(root, [...existing, ...fresh]);
+            map.notes.push(res.evidence);
+          } else {
+            map.notes.push(`Daikon C pipeline: ${res.evidence}`);
+          }
+        }
+      }
       if (flags.json) {
         console.log(JSON.stringify(map, null, 2));
       } else {

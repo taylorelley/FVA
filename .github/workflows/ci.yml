@@ -278,3 +278,48 @@ jobs:
           assert all(r["level"] != "functional-correctness" for r in m["rows"])
           print("trust map OK:", len(m["rows"]), "rows")
           PY
+
+  legacy-daikon:
+    name: M6 Daikon pipeline (Kvasir built once, cached)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache the Daikon distribution + Kvasir build
+        uses: actions/cache@v4
+        with:
+          path: .daikon-home
+          key: daikon-5.9.2-kvasir-${{ runner.os }}
+      - name: Install Daikon (hash-verified) + JDK
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq default-jdk-headless default-jre-headless \
+            binutils-dev zlib1g-dev autoconf libtool bison flex build-essential
+          . ./toolchain/versions.env
+          D="$PWD/.daikon-home"
+          if [ ! -f "$D/daikon.jar" ]; then
+            curl -sSL --retry 3 -o "$D.tar.gz" "$DAIKON_URL"
+            echo "$DAIKON_SHA256  $D.tar.gz" | sha256sum -c -
+            mkdir -p "$D" && tar -xzf "$D.tar.gz" -C "$D" --strip-components=1
+            rm -f "$D.tar.gz"
+          fi
+          echo "DAIKON_HOME=$D" >> "$GITHUB_ENV"
+      - name: Build Kvasir (cached after the first run)
+        run: |
+          set -euo pipefail
+          if [ ! -x "$DAIKON_HOME/fjalar/valgrind/inst/bin/valgrind" ]; then
+            make -C "$DAIKON_HOME" kvasir > kvasir-build.log 2>&1 || {
+              tail -20 kvasir-build.log
+              exit 1
+            }
+          fi
+          "$DAIKON_HOME/scripts/kvasir-dtrace" --help > /dev/null 2>&1 || true
+      - name: npm + build
+        run: |
+          npm ci
+          npm run build --workspaces --if-present
+      - name: Daikon pipeline e2e (real Kvasir trace)
+        env:
+          DAIKON_HOME: ${{ env.DAIKON_HOME }}
+        run: npm test --workspace @fva/harness -- test/e2e.daikon.test.ts test/daikon.test.ts

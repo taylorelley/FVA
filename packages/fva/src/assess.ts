@@ -259,6 +259,22 @@ export function writeAssessArtifacts(root: string, summaries: EvaSummary[], map:
   }
 }
 
+/** Convert Daikon invariants into review-queue candidates (origin:
+ *  daikon). Each candidate keeps its evidence pointer. */
+export function daikonCandidates(
+  invariants: Array<{ procedure: string; kind: string; statement: string }>,
+  evidence: string,
+  startAt = 1,
+): Candidate[] {
+  return invariants.map((inv, i) => ({
+    id: `CAND-D${String(startAt + i).padStart(3, "0")}`,
+    origin: "daikon" as const,
+    statement: `${inv.procedure}:::${inv.kind} ${inv.statement}`,
+    evidence,
+    falsified: false,
+  }));
+}
+
 /** EVA's observed value sets are candidate invariants: ranges and NULL
  *  membership of pointers are exactly what a reviewer promotes or rejects. */
 export function candidatesFromEva(summaries: EvaSummary[]): Candidate[] {

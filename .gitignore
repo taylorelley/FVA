@@ -8,3 +8,5 @@ dist/
 # from the ledger + pins; never commit them.
 pdd/results/
 replay-report.json
+# Staged build-context CA bundle (scripts/build-image.sh); never committed.
+certs/

@@ -9,6 +9,7 @@ export * from "./budget.js";
 export * from "./changeRequests.js";
 export * from "./assess.js";
 export * from "./config.js";
+export * from "./daikon.js";
 export * from "./fuzz.js";
 export * from "./gates.js";
 export * from "./greenfield.js";

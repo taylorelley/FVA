@@ -39,9 +39,25 @@ integration must not be presented as working.
    *unknown/blocked* (never as working), and the review queue is fed by
    EVA-observed candidates only — which is what the shipped tests cover.
 
+## Update 2026-12-10 (later the same day): RESOLVED in part
+
+- The download completed intact on a resume loop (96,306,388 bytes,
+  sha256 2aa3e03a58ccd6277daa2558cd95d856f5517a1c012e04090f6cb33c683d5673,
+  verified) and is now pinned in toolchain/versions.env; install-tools.sh
+  (Tier B) installs it with the hash check.
+- The Kvasir C/C++ front end was built in the sandbox (`make kvasir`,
+  a valgrind build) and the full C pipeline is integrated and e2e-tested:
+  compile (Kvasir flags) → kvasir-dtrace → daikon.Daikon → candidates in
+  the review queue (packages/fva/src/daikon.ts, test/e2e.daikon.test.ts
+  verifies real inferred invariants, e.g. `return == 360` on the demo).
+- Remaining gap (renamed scope): CI runners do not build Kvasir (the
+  ~25-minute valgrind build); the legacy-daikon job builds it once with
+  caching. Library targets without a driver (e.g. uriparser itself) still
+  need per-API drivers for Daikon; EVA-observed candidates cover them
+  meanwhile, honestly reported.
+
 ## Current state
 
-- Quick depth (EVA) and the review queue + fuzz falsification are
-  implemented and tested (see docs/status.md).
-- toolchain/versions.env pins DAIKON_VERSION/URL; DAIKON_SHA256 is empty
-  pending a verified download (install-tools.sh refuses an empty pin).
+- Quick depth (EVA), standard-depth Daikon candidates (with Kvasir), the
+  review queue and fuzz falsification are implemented and tested.
+- toolchain/versions.env pins DAIKON_VERSION/URL/SHA256 (verified).
