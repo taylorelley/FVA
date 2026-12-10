@@ -1,0 +1,12 @@
+{
+  "gate": "trace",
+  "status": "pass",
+  "summary": "3 requirements: 3 proved, 0 tested, 0 assumed",
+  "findings": [],
+  "data": {
+    "assumed": 0,
+    "proved": 3,
+    "requirements": 3,
+    "tested": 0
+  }
+}

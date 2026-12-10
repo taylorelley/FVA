@@ -1,0 +1,10 @@
+{
+  "gate": "spec-lock",
+  "status": "pass",
+  "summary": "5 of 5 locked files match pdd.lock",
+  "findings": [],
+  "data": {
+    "locked": 5,
+    "matched": 5
+  }
+}

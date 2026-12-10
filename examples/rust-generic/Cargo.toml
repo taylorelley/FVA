@@ -1,0 +1,11 @@
+[package]
+name = "ring-buffer-kani"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+# Standalone: Kani verifies this crate with its own pinned toolchain,
+# separate from the FVA workspace's stable Rust.
+[workspace]

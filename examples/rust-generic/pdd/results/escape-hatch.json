@@ -1,0 +1,12 @@
+{
+  "gate": "escape-hatch",
+  "status": "pass",
+  "summary": "0 escape hatches, 0 trusted source files, 0 register entries (0 not signed off)",
+  "findings": [],
+  "data": {
+    "escape_hatches": 0,
+    "pending_signoff": 0,
+    "register_entries": 0,
+    "trusted_files": 0
+  }
+}

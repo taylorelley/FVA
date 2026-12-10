@@ -1,0 +1,33 @@
+{
+ "file": "src/ring.rs",
+ "mutants": [
+  {
+   "id": "M01",
+   "req": "RB-001",
+   "what": "full check off by one",
+   "from": "if self.count < CAP {",
+   "to": "if self.count <= CAP {"
+  },
+  {
+   "id": "M02",
+   "req": "RB-002",
+   "what": "count grows even when refused",
+   "from": "            self.count += 1;\n            true",
+   "to": "            true"
+  },
+  {
+   "id": "M03",
+   "req": "RB-003",
+   "what": "read never decrements",
+   "from": "            self.count -= 1;",
+   "to": "            ;"
+  },
+  {
+   "id": "M04",
+   "req": "RB-003",
+   "what": "read does not advance the head (same byte twice)",
+   "from": "            self.head = (self.head + 1) % CAP;\n            self.count -= 1;",
+   "to": "            self.count -= 1;"
+  }
+ ]
+}

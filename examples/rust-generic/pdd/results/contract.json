@@ -1,0 +1,10 @@
+{
+  "gate": "contract",
+  "status": "pass",
+  "summary": "4 public core functions bound to 4 locked spec functions",
+  "findings": [],
+  "data": {
+    "functions": 4,
+    "spec_functions": 4
+  }
+}

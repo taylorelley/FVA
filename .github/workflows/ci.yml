@@ -65,6 +65,10 @@ jobs:
         run: open-pdd --config open-pdd/examples/flight-plan-validator check
       - name: Static gates - sector-handover
         run: open-pdd --config open-pdd/examples/sector-handover check
+      - name: Static gates - FVA generic example (rust-generic)
+        run: open-pdd --config examples/rust-generic check
+      - name: Receipt is up to date - FVA generic example
+        run: open-pdd --config examples/rust-generic receipt --check
 
   nix-flake:
     runs-on: ubuntu-24.04
@@ -112,3 +116,32 @@ jobs:
         run: |
           if command -v cvc5 >/dev/null 2>&1; then cvc5 --version; else echo "cvc5: deferred (M2+)"; fi
           if command -v frama-c >/dev/null 2>&1; then frama-c --version | head -1; else echo "frama-c: deferred (M2+)"; fi
+
+  generic-example:
+    name: rust-generic proved end to end with Kani
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Install pinned tools (full mode: builds cargo-kani)"
+        run: FVA_TOOLS_FULL=1 bash scripts/install-tools.sh
+      - name: Check every gate with Kani
+        env:
+          RUSTUP_TOOLCHAIN: nightly-2026-08-21
+        run: |
+          set -euo pipefail
+          . ./toolchain/versions.env
+          export PATH="${FVA_TOOLS:-/opt/fva-tools}/bin:$HOME/.cargo/bin:$PATH"
+          # open-pdd from the pinned trusted-core rev.
+          git clone -q https://github.com/taylorelley/open-pdd.git /tmp/open-pdd
+          git -C /tmp/open-pdd checkout -q "$OPEN_PDD_REV"
+          cargo install -q --locked --path /tmp/open-pdd/crates/open-pdd
+          open-pdd --config examples/rust-generic check --all
+      - name: Receipt with this run's results
+        if: always()
+        run: |
+          export PATH="${FVA_TOOLS:-/opt/fva-tools}/bin:$HOME/.cargo/bin:$PATH"
+          open-pdd --config examples/rust-generic receipt --with-results \
+            --out examples/rust-generic/pdd/results/receipt.md \
+            --json examples/rust-generic/pdd/results/receipt.json || true
+          cat examples/rust-generic/pdd/results/receipt.md >> "$GITHUB_STEP_SUMMARY" || true

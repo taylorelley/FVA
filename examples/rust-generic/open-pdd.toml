@@ -1,0 +1,80 @@
+# open-pdd gate configuration: generic ring buffer, proved with Kani.
+
+[project]
+name = "Ring buffer (FVA generic example)"
+package = "ring-buffer-kani"
+workspace = "."
+profile = "generic"
+
+[backend]
+language = "rust"
+prover = "kani"
+
+[requirements]
+file = "intent.md"
+
+[register]
+file = "trusted.md"
+id_pattern = "TCB-[0-9]+"
+require_signoff = false
+
+[sources]
+src = "src"
+spec = ["src/spec.rs"]
+core = ["src/ring.rs"]
+tests = ["tests"]
+
+[lock]
+file = "pdd.lock"
+files = [
+    "open-pdd.toml",
+    "intent.md",
+    "trusted.md",
+    "src/spec.rs",
+    "mutants.json",
+]
+
+[results]
+dir = "pdd/results"
+
+[receipt]
+file = "receipt.md"
+
+[verify]
+command = ["cargo", "kani"]
+
+[test]
+command = ["cargo", "test"]
+
+[mutate]
+file = "mutants.json"
+
+# Contract bindings: each public core function's proof harness asserts
+# exactly these clauses (calls to spec functions in src/spec.rs).
+
+[[contract]]
+fn = "new"
+req = "RB-001"
+ensures = ["rb_count_in_range(r.count())"]
+
+[[contract]]
+fn = "write"
+req = "RB-002"
+ensures = ["rb_write_post(before, wrote, after)", "rb_count_in_range(after)"]
+
+[[contract]]
+fn = "read"
+req = "RB-003"
+ensures = [
+    "rb_read_post(before, got, after)",
+    "rb_count_in_range(after)",
+    "rb_fifo(r2.read(), 1)",
+    "rb_fifo(r2.read(), 2)",
+    "rb_fifo(r2.read(), 3)",
+    "rb_fifo(r2.read(), 4)",
+]
+
+[[contract]]
+fn = "count"
+req = "RB-001"
+ensures = ["rb_count_in_range(r.count())"]
