@@ -1,5 +1,5 @@
 # FVA
-Formally Verification Agent - Formally Verify Anything
+Formal Verification Agent - Formally Verify Anything
 
 ## Design docs
 
