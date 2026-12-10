@@ -249,6 +249,19 @@ jobs:
           export PATH="$HOME/.opam/frama/bin:$PATH"
           npm ci
           npm test --workspace @fva/harness
+      - name: MCP client runs the gates on the C example (both-examples acceptance)
+        run: |
+          set -euo pipefail
+          eval "$(opam env --switch=frama)"
+          export PATH="$HOME/.opam/frama/bin:$HOME/.cargo/bin:$PATH"
+          . ./toolchain/versions.env
+          git clone -q https://github.com/taylorelley/open-pdd.git /tmp/open-pdd-c
+          git -C /tmp/open-pdd-c checkout -q "$OPEN_PDD_REV"
+          cargo install -q --locked --path /tmp/open-pdd-c/crates/open-pdd
+          cargo build -q --release -p fva-mcp
+          FVA_C_EXAMPLE=/tmp/open-pdd-c/examples/c-ring-buffer \
+          OPEN_PDD_BIN="$HOME/.cargo/bin/open-pdd" \
+          cargo test -q -p fva-mcp --features integration mcp_client_runs_the_gates_on_the_c_example
       - name: Trust Map is honest (levels stated, no functional-correctness claims)
         run: |
           set -euo pipefail

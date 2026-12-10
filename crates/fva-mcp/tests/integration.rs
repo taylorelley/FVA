@@ -185,6 +185,34 @@ fn export_then_replay_reproduces_every_verdict() {
     assert!(text.contains("verdicts reproduced"), "{text}");
 }
 
+/// The M3 acceptance on the C example too: a generic MCP client runs the
+/// gates on BOTH examples. The C example needs frama-c; the test runs it
+/// when FVA_C_EXAMPLE points at a c-ring-buffer checkout (CI's
+/// legacy-assess job sets it).
+#[test]
+fn mcp_client_runs_the_gates_on_the_c_example() {
+    let Some(example) = std::env::var_os("FVA_C_EXAMPLE") else {
+        return; // staged: CI's legacy-assess job sets FVA_C_EXAMPLE
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, "c-example-secret").unwrap();
+    let res = Command::new(env!("CARGO_BIN_EXE_fva-mcp"))
+        .args(["check", "--config", &example.to_string_lossy(), "--json"])
+        .env("OPEN_PDD_BIN", open_pdd_bin())
+        .env("FVA_SECRET_FILE", &secret)
+        .output()
+        .expect("fva-mcp check did not run");
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&res.stdout).expect("check --json must print JSON");
+    assert_eq!(report["status"].as_str(), Some("pass"), "{report}");
+}
+
 fn run_fva_mcp(args: &[&str], secret: &Path) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_fva-mcp"))
         .args(args)
