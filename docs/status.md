@@ -89,6 +89,12 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
   vitest chain (dev-only, never shipped or run at verification time);
   a later milestone bumps vitest.
 
+- **Greenfield front-end:** requirements in Markdown (open-pdd's intent
+  format) drive the M5 journey. FRET import was specified as optional and
+  behind a plugin (BUILD_BRIEF.md §4); it is not shipped in v1 — the
+  adapter/plugin contract (Backend trait, uniform result schema) is the
+  extension point a FRET plugin would use.
+
 ## Not yet (staged by milestone)
 
 - M6 standard-depth Daikon integration (CR-001) and deep-depth
