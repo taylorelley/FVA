@@ -1,6 +1,16 @@
 /**
- * FVA harness — the thin, stateful specify → prove → triage → repair loop.
- *
- * M0 scaffold: version marker. M4 builds the Pi-based state machine here.
+ * FVA harness library surface. The CLI (cli.ts) and tests run on these
+ * modules; nothing here trusts model output (non-negotiable 1) and nothing
+ * here merges without approval (non-negotiable 7).
  */
 export const VERSION = "0.1.0";
+
+export * from "./budget.js";
+export * from "./changeRequests.js";
+export * from "./config.js";
+export * from "./gates.js";
+export * from "./ledger.js";
+export * from "./loop.js";
+export * from "./model.js";
+export * from "./repair.js";
+export * from "./triage.js";
