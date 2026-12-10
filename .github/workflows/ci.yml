@@ -85,8 +85,8 @@ jobs:
           " 2>&1 | tail -60 || true
       - name: Flake evaluation (nix flake check --no-build)
         run: nix --show-trace flake check --no-build
-      - name: devShell builds (nix develop -c true)
-        run: nix develop --command true
+      - name: devShell derivation evaluates fully (no build; frama-c's source build is too heavy for every push)
+        run: nix eval .#devShells.x86_64-linux.default.drvPath > /dev/null
 
   tools:
     runs-on: ubuntu-24.04

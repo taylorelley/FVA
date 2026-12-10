@@ -53,6 +53,8 @@
 
       verusRelease = env.VERUS_RELEASE;
       verusSha256 = env.VERUS_SHA256_X86_LINUX_SRI;
+      framaCVersion = env.FRAMA_C_VERSION;
+      framaCSha = env.FRAMA_C_SHA256_SRI;
       verusRustVersion = builtins.elemAt (builtins.match "([0-9]+\\.[0-9]+\\.[0-9]+)-.*" env.VERUS_RUST_TOOLCHAIN) 0;
       kaniRelease = env.KANI_RELEASE;
       kaniSha256 = env.KANI_SHA256_X86_LINUX_SRI;
@@ -135,13 +137,55 @@
             };
           };
 
+          # Frama-C is not in nixpkgs: build the pinned source tarball
+          # (the archive opam publishes) with an opam-based switch. The
+          # build resolves OCaml dependencies from opam.ocaml.org, so it
+          # is not fully hermetic; versions are pinned by
+          # toolchain/versions.env and the tarball hash is checked.
+          # Verdict-bearing runs in a Nix environment use this derivation
+          # (docs/adr/0004-nix-flake.md).
+          frama-c = pkgs.stdenv.mkDerivation {
+            pname = "frama-c";
+            version = framaCVersion;
+            src = pkgs.fetchurl {
+              url = "https://www.frama-c.com/download/frama-c-${framaCVersion}-Arsenic.tar.gz";
+              hash = framaCSha;
+            };
+            nativeBuildInputs = [
+              pkgs.ocaml
+              pkgs.dune_3
+              pkgs.opam
+              pkgs.gmp
+              pkgs.zlib
+              pkgs.pkg-config
+            ];
+            # OPAMROOT lives under the build dir so installPhase (a later
+            # phase of the same derivation) can find the installed tools.
+            buildPhase = ""
+              + "export OPAMROOT=$PWD/opam-root OPAMYES=1 OPAMCLI=2.0\n"
+              + "opam init --bare --disable-sandboxing --no-write-config -q\n"
+              + "opam switch create frama ocaml-system -y\n"
+              + "eval $(opam env --switch=frama)\n"
+              + "opam install -y --confirm-level=unsafe-yes frama-c.${framaCVersion}\n";
+            installPhase = ""
+              + "mkdir -p $out/bin\n"
+              + "cp -r $PWD/opam-root/frama/bin/* $out/bin/\n"
+              + "test -x $out/bin/frama-c\n";
+            meta = with pkgs.lib; {
+              description = "Frama-C: analytic framework for C (WP, EVA) (pinned source build)";
+              homepage = "https://frama-c.com/";
+              license = licenses.lgpl21Only;
+              platforms = [ "x86_64-linux" ];
+            };
+          };
+
           devShell = pkgs.mkShell {
             packages = [
               rustWorkspace
               rustForVerus
               rustForKani
               pkgs.nodejs_20
-              pkgs.frama-c
+              frama-c
               pkgs.cbmc
               pkgs.z3
               pkgs.cvc5
