@@ -12,7 +12,7 @@ workspace = true
 fva-schema = { path = "../fva-schema" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-rmcp = { version = "3", features = ["transport-io"] }
+rmcp = { version = "3", features = ["transport-io", "transport-child-process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
 sha2 = "0.10"
 hmac = "0.12"
@@ -23,6 +23,10 @@ default = []
 # Integration tests that need the open-pdd binary on disk (OPEN_PDD_BIN or
 # PATH). CI runs them explicitly; the unit tests need nothing.
 integration = []
+# Adds the fva_prove MCP call, which runs the verify gate for real and
+# therefore needs the pinned provers (Kani for rust-generic). CI enables
+# it on toolchain-equipped jobs only.
+integration-provers = ["integration"]
 
 [dev-dependencies]
 tempfile = "3"

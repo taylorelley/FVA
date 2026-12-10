@@ -1,0 +1,20 @@
+{
+  "gate": "verify",
+  "status": "pass",
+  "summary": "verification successful (49 harnesses) (ring-buffer-kani)",
+  "findings": [],
+  "data": {
+    "command": [
+      "cargo",
+      "kani"
+    ],
+    "prover": "kani",
+    "prover_version": "Kani Rust Verifier 0.68.0 (cargo plugin), CBMC 6.11.0",
+    "results": [
+      {
+        "errors": 0,
+        "verified": 49
+      }
+    ]
+  }
+}

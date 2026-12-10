@@ -1,0 +1,1461 @@
+Kani Rust Verifier 0.68.0 (cargo plugin)
+CBMC 6.11.0
+warning: unused import: `CAP`
+ --> src/harnesses.rs:6:29
+  |
+6 |     use crate::ring::{Ring, CAP};
+  |                             ^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | #![feature(register_tool)]
+  |            ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+Checking harness harnesses::verification::proof_count...
+CBMC 6.11.0 (cbmc-6.11.0)
+CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux
+Reading GOTO program from file /tmp/opencode/kani-gate-smoke/target/kani/x86_64-unknown-linux-gnu/debug/build/ring-buffer-kani/a100735fd5c78a63/out/ring_buffer_kani-a100735fd5c78a63__RNvNtNtCsgGbPSeSe0hj_16ring_buffer_kani9harnesses12verification11proof_count.out
+Generating GOTO Program
+Adding CPROVER library (x86_64)
+Removal of function pointers and virtual functions
+Generic Property Instrumentation
+Running with 16 object bits, 48 offset bits (user-specified)
+Starting Bounded Model Checking
+Runtime Symex: 0.0232088s
+size of program expression: 541 steps
+slicing removed 408 assignments
+Generated 216 VCC(s), 17 remaining after simplification
+Runtime Postprocess Equation: 0.000116581s
+Passing problem to propositional reduction
+converting SSA
+Runtime Convert SSA: 0.000889692s
+Running propositional reduction
+Post-processing
+Runtime Post-process: 1.3443e-05s
+Solving with CaDiCaL 3.0.0
+586 variables, 594 clauses
+SAT checker: instance is SATISFIABLE
+Runtime Solver: 7.7235e-05s
+Runtime decision procedure: 0.00103372s
+
+RESULTS:
+Check 1: harnesses::verification::proof_count.assertion.1
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_count_in_range(r.count())"
+	 - Location: src/harnesses.rs:70:9 in function harnesses::verification::proof_count
+
+Check 2: ring::Ring::write.assertion.1
+	 - Status: SUCCESS
+	 - Description: "attempt to add with overflow"
+	 - Location: src/ring.rs:30:24 in function ring::Ring::write
+
+Check 3: ring::Ring::write.assertion.2
+	 - Status: SUCCESS
+	 - Description: "attempt to calculate the remainder with a divisor of zero"
+	 - Location: src/ring.rs:30:24 in function ring::Ring::write
+
+Check 4: ring::Ring::write.arithmetic_overflow.1
+	 - Status: SUCCESS
+	 - Description: "attempt to calculate the remainder with a divisor of zero"
+	 - Location: src/ring.rs:30:24 in function ring::Ring::write
+
+Check 5: ring::Ring::write.assertion.3
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 6: ring::Ring::write.assertion.4
+	 - Status: SUCCESS
+	 - Description: "attempt to add with overflow"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 7: ring::Ring::count.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 8: ring::Ring::count.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 9: ring::Ring::count.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 10: ring::Ring::count.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 11: ring::Ring::count.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 12: ring::Ring::count.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 13: ring::Ring::write.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 14: ring::Ring::write.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 15: ring::Ring::write.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 16: ring::Ring::write.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 17: ring::Ring::write.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 18: ring::Ring::write.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 19: ring::Ring::write.pointer_dereference.7
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 20: ring::Ring::write.pointer_dereference.8
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 21: ring::Ring::write.pointer_dereference.9
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 22: ring::Ring::write.pointer_dereference.10
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 23: ring::Ring::write.pointer_dereference.11
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 24: ring::Ring::write.pointer_dereference.12
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 25: ring::Ring::write.pointer_dereference.13
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 26: ring::Ring::write.pointer_dereference.14
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 27: ring::Ring::write.pointer_dereference.15
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 28: ring::Ring::write.pointer_dereference.16
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 29: ring::Ring::write.pointer_dereference.17
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 30: ring::Ring::write.pointer_dereference.18
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 31: ring::Ring::write.pointer_dereference.19
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 32: ring::Ring::write.pointer_dereference.20
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 33: ring::Ring::write.pointer_dereference.21
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 34: ring::Ring::write.pointer_dereference.22
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 35: ring::Ring::write.pointer_dereference.23
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 36: ring::Ring::write.pointer_dereference.24
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 37: ring::Ring::write.array_bounds.1
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 38: pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+
+Check 39: pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+
+Check 40: pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+
+Check 41: pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+
+Check 42: pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+
+Check 43: pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+
+Check 44: ring::Ring::write.pointer_dereference.25
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 45: ring::Ring::write.pointer_dereference.26
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 46: ring::Ring::write.pointer_dereference.27
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 47: ring::Ring::write.pointer_dereference.28
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 48: ring::Ring::write.pointer_dereference.29
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 49: ring::Ring::write.pointer_dereference.30
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+
+SUMMARY:
+ ** 0 of 49 failed
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.054337367s
+
+Checking harness harnesses::verification::proof_read...
+CBMC 6.11.0 (cbmc-6.11.0)
+CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux
+Reading GOTO program from file /tmp/opencode/kani-gate-smoke/target/kani/x86_64-unknown-linux-gnu/debug/build/ring-buffer-kani/a100735fd5c78a63/out/ring_buffer_kani-a100735fd5c78a63__RNvNtNtCsgGbPSeSe0hj_16ring_buffer_kani9harnesses12verification10proof_read.out
+Generating GOTO Program
+Adding CPROVER library (x86_64)
+Removal of function pointers and virtual functions
+Generic Property Instrumentation
+Running with 16 object bits, 48 offset bits (user-specified)
+Starting Bounded Model Checking
+aborting path on assume(false) at file /home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs line 633 column 5 function std::option::Option::<u8>::is_some thread 0
+aborting path on assume(false) at file /home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs line 633 column 5 function std::option::Option::<u8>::is_some thread 0
+Runtime Symex: 0.0683737s
+size of program expression: 2060 steps
+slicing removed 1388 assignments
+Generated 701 VCC(s), 58 remaining after simplification
+Runtime Postprocess Equation: 0.000380727s
+Passing problem to propositional reduction
+converting SSA
+Runtime Convert SSA: 0.0027791s
+Running propositional reduction
+Post-processing
+Runtime Post-process: 5.875e-06s
+Solving with CaDiCaL 3.0.0
+2663 variables, 3619 clauses
+SAT checker: instance is SATISFIABLE
+Runtime Solver: 0.000121357s
+Runtime decision procedure: 0.003057s
+Running propositional reduction
+Solving with CaDiCaL 3.0.0
+2664 variables, 3620 clauses
+SAT checker: instance is SATISFIABLE
+Runtime Solver: 7.8156e-05s
+Runtime decision procedure: 0.000152362s
+Running propositional reduction
+Solving with CaDiCaL 3.0.0
+2665 variables, 3621 clauses
+SAT checker: instance is UNSATISFIABLE
+Runtime Solver: 0.000458974s
+Runtime decision procedure: 0.000489691s
+
+RESULTS:
+Check 1: ring::Ring::write.assertion.1
+	 - Status: SUCCESS
+	 - Description: "attempt to add with overflow"
+	 - Location: src/ring.rs:30:24 in function ring::Ring::write
+
+Check 2: ring::Ring::write.assertion.2
+	 - Status: SUCCESS
+	 - Description: "attempt to calculate the remainder with a divisor of zero"
+	 - Location: src/ring.rs:30:24 in function ring::Ring::write
+
+Check 3: ring::Ring::write.arithmetic_overflow.1
+	 - Status: SUCCESS
+	 - Description: "attempt to calculate the remainder with a divisor of zero"
+	 - Location: src/ring.rs:30:24 in function ring::Ring::write
+
+Check 4: ring::Ring::write.assertion.3
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 5: ring::Ring::write.assertion.4
+	 - Status: SUCCESS
+	 - Description: "attempt to add with overflow"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 6: <std::option::Option<u8> as std::cmp::PartialEq>::eq.unreachable.1
+	 - Status: SUCCESS
+	 - Description: "unreachable code"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 7: ring::Ring::read.assertion.1
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:42:21 in function ring::Ring::read
+
+Check 8: ring::Ring::read.assertion.2
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:43:13 in function ring::Ring::read
+
+Check 9: ring::Ring::read.assertion.3
+	 - Status: SUCCESS
+	 - Description: "attempt to add with overflow"
+	 - Location: src/ring.rs:44:25 in function ring::Ring::read
+
+Check 10: ring::Ring::read.assertion.4
+	 - Status: SUCCESS
+	 - Description: "attempt to calculate the remainder with a divisor of zero"
+	 - Location: src/ring.rs:44:25 in function ring::Ring::read
+
+Check 11: ring::Ring::read.arithmetic_overflow.1
+	 - Status: SUCCESS
+	 - Description: "attempt to calculate the remainder with a divisor of zero"
+	 - Location: src/ring.rs:44:13 in function ring::Ring::read
+
+Check 12: ring::Ring::read.assertion.5
+	 - Status: SUCCESS
+	 - Description: "attempt to subtract with overflow"
+	 - Location: src/ring.rs:45:13 in function ring::Ring::read
+
+Check 13: spec::rb_read_post.assertion.1
+	 - Status: SUCCESS
+	 - Description: "attempt to add with overflow"
+	 - Location: src/spec.rs:23:23 in function spec::rb_read_post
+
+Check 14: harnesses::verification::proof_read.assertion.1
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_read_post(before, got, after)"
+	 - Location: src/harnesses.rs:43:9 in function harnesses::verification::proof_read
+
+Check 15: harnesses::verification::proof_read.assertion.2
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_count_in_range(after)"
+	 - Location: src/harnesses.rs:44:9 in function harnesses::verification::proof_read
+
+Check 16: harnesses::verification::proof_read.assertion.3
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_fifo(r2.read(), 1)"
+	 - Location: src/harnesses.rs:51:9 in function harnesses::verification::proof_read
+
+Check 17: harnesses::verification::proof_read.assertion.4
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_fifo(r2.read(), 2)"
+	 - Location: src/harnesses.rs:52:9 in function harnesses::verification::proof_read
+
+Check 18: harnesses::verification::proof_read.assertion.5
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_fifo(r2.read(), 3)"
+	 - Location: src/harnesses.rs:53:9 in function harnesses::verification::proof_read
+
+Check 19: harnesses::verification::proof_read.assertion.6
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_fifo(r2.read(), 4)"
+	 - Location: src/harnesses.rs:54:9 in function harnesses::verification::proof_read
+
+Check 20: std::option::Option::<u8>::is_some.unreachable.1
+	 - Status: SUCCESS
+	 - Description: "unreachable code"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:633:5 in function std::option::Option::<u8>::is_some
+
+Check 21: std::option::Option::<u8>::is_some.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:634:18 in function std::option::Option::<u8>::is_some
+
+Check 22: std::option::Option::<u8>::is_some.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:634:18 in function std::option::Option::<u8>::is_some
+
+Check 23: std::option::Option::<u8>::is_some.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:634:18 in function std::option::Option::<u8>::is_some
+
+Check 24: std::option::Option::<u8>::is_some.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:634:18 in function std::option::Option::<u8>::is_some
+
+Check 25: std::option::Option::<u8>::is_some.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:634:18 in function std::option::Option::<u8>::is_some
+
+Check 26: std::option::Option::<u8>::is_some.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:634:18 in function std::option::Option::<u8>::is_some
+
+Check 27: ring::Ring::read.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:41:12 in function ring::Ring::read
+
+Check 28: ring::Ring::read.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:41:12 in function ring::Ring::read
+
+Check 29: ring::Ring::read.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:41:12 in function ring::Ring::read
+
+Check 30: ring::Ring::read.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:41:12 in function ring::Ring::read
+
+Check 31: ring::Ring::read.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:41:12 in function ring::Ring::read
+
+Check 32: ring::Ring::read.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:41:12 in function ring::Ring::read
+
+Check 33: ring::Ring::read.pointer_dereference.7
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:42:30 in function ring::Ring::read
+
+Check 34: ring::Ring::read.pointer_dereference.8
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:42:30 in function ring::Ring::read
+
+Check 35: ring::Ring::read.pointer_dereference.9
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:42:30 in function ring::Ring::read
+
+Check 36: ring::Ring::read.pointer_dereference.10
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:42:30 in function ring::Ring::read
+
+Check 37: ring::Ring::read.pointer_dereference.11
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:42:30 in function ring::Ring::read
+
+Check 38: ring::Ring::read.pointer_dereference.12
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:42:30 in function ring::Ring::read
+
+Check 39: ring::Ring::read.pointer_dereference.13
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:42:21 in function ring::Ring::read
+
+Check 40: ring::Ring::read.pointer_dereference.14
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:42:21 in function ring::Ring::read
+
+Check 41: ring::Ring::read.pointer_dereference.15
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:42:21 in function ring::Ring::read
+
+Check 42: ring::Ring::read.pointer_dereference.16
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:42:21 in function ring::Ring::read
+
+Check 43: ring::Ring::read.pointer_dereference.17
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:42:21 in function ring::Ring::read
+
+Check 44: ring::Ring::read.pointer_dereference.18
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:42:21 in function ring::Ring::read
+
+Check 45: ring::Ring::read.array_bounds.1
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:42:21 in function ring::Ring::read
+
+Check 46: ring::Ring::read.pointer_dereference.19
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:43:22 in function ring::Ring::read
+
+Check 47: ring::Ring::read.pointer_dereference.20
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:43:22 in function ring::Ring::read
+
+Check 48: ring::Ring::read.pointer_dereference.21
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:43:22 in function ring::Ring::read
+
+Check 49: ring::Ring::read.pointer_dereference.22
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:43:22 in function ring::Ring::read
+
+Check 50: ring::Ring::read.pointer_dereference.23
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:43:22 in function ring::Ring::read
+
+Check 51: ring::Ring::read.pointer_dereference.24
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:43:22 in function ring::Ring::read
+
+Check 52: ring::Ring::read.pointer_dereference.25
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:43:13 in function ring::Ring::read
+
+Check 53: ring::Ring::read.pointer_dereference.26
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:43:13 in function ring::Ring::read
+
+Check 54: ring::Ring::read.pointer_dereference.27
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:43:13 in function ring::Ring::read
+
+Check 55: ring::Ring::read.pointer_dereference.28
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:43:13 in function ring::Ring::read
+
+Check 56: ring::Ring::read.pointer_dereference.29
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:43:13 in function ring::Ring::read
+
+Check 57: ring::Ring::read.pointer_dereference.30
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:43:13 in function ring::Ring::read
+
+Check 58: ring::Ring::read.array_bounds.2
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:43:13 in function ring::Ring::read
+
+Check 59: ring::Ring::read.pointer_dereference.31
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:44:26 in function ring::Ring::read
+
+Check 60: ring::Ring::read.pointer_dereference.32
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:44:26 in function ring::Ring::read
+
+Check 61: ring::Ring::read.pointer_dereference.33
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:44:26 in function ring::Ring::read
+
+Check 62: ring::Ring::read.pointer_dereference.34
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:44:26 in function ring::Ring::read
+
+Check 63: ring::Ring::read.pointer_dereference.35
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:44:26 in function ring::Ring::read
+
+Check 64: ring::Ring::read.pointer_dereference.36
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:44:26 in function ring::Ring::read
+
+Check 65: ring::Ring::read.pointer_dereference.37
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:44:13 in function ring::Ring::read
+
+Check 66: ring::Ring::read.pointer_dereference.38
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:44:13 in function ring::Ring::read
+
+Check 67: ring::Ring::read.pointer_dereference.39
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:44:13 in function ring::Ring::read
+
+Check 68: ring::Ring::read.pointer_dereference.40
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:44:13 in function ring::Ring::read
+
+Check 69: ring::Ring::read.pointer_dereference.41
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:44:13 in function ring::Ring::read
+
+Check 70: ring::Ring::read.pointer_dereference.42
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:44:13 in function ring::Ring::read
+
+Check 71: pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+
+Check 72: pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+
+Check 73: pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+
+Check 74: pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+
+Check 75: pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+
+Check 76: pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+
+Check 77: ring::Ring::read.pointer_dereference.43
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:45:13 in function ring::Ring::read
+
+Check 78: ring::Ring::read.pointer_dereference.44
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:45:13 in function ring::Ring::read
+
+Check 79: ring::Ring::read.pointer_dereference.45
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:45:13 in function ring::Ring::read
+
+Check 80: ring::Ring::read.pointer_dereference.46
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:45:13 in function ring::Ring::read
+
+Check 81: ring::Ring::read.pointer_dereference.47
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:45:13 in function ring::Ring::read
+
+Check 82: ring::Ring::read.pointer_dereference.48
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:45:13 in function ring::Ring::read
+
+Check 83: ring::Ring::count.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 84: ring::Ring::count.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 85: ring::Ring::count.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 86: ring::Ring::count.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 87: ring::Ring::count.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 88: ring::Ring::count.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 89: ring::Ring::write.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 90: ring::Ring::write.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 91: ring::Ring::write.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 92: ring::Ring::write.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 93: ring::Ring::write.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 94: ring::Ring::write.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 95: ring::Ring::write.pointer_dereference.7
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 96: ring::Ring::write.pointer_dereference.8
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 97: ring::Ring::write.pointer_dereference.9
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 98: ring::Ring::write.pointer_dereference.10
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 99: ring::Ring::write.pointer_dereference.11
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 100: ring::Ring::write.pointer_dereference.12
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 101: ring::Ring::write.pointer_dereference.13
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 102: ring::Ring::write.pointer_dereference.14
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 103: ring::Ring::write.pointer_dereference.15
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 104: ring::Ring::write.pointer_dereference.16
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 105: ring::Ring::write.pointer_dereference.17
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 106: ring::Ring::write.pointer_dereference.18
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 107: ring::Ring::write.pointer_dereference.19
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 108: ring::Ring::write.pointer_dereference.20
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 109: ring::Ring::write.pointer_dereference.21
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 110: ring::Ring::write.pointer_dereference.22
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 111: ring::Ring::write.pointer_dereference.23
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 112: ring::Ring::write.pointer_dereference.24
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 113: ring::Ring::write.array_bounds.1
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 114: pointer_dereference.7
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+
+Check 115: pointer_dereference.8
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+
+Check 116: pointer_dereference.9
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+
+Check 117: pointer_dereference.10
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+
+Check 118: pointer_dereference.11
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+
+Check 119: pointer_dereference.12
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+
+Check 120: ring::Ring::write.pointer_dereference.25
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 121: ring::Ring::write.pointer_dereference.26
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 122: ring::Ring::write.pointer_dereference.27
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 123: ring::Ring::write.pointer_dereference.28
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 124: ring::Ring::write.pointer_dereference.29
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 125: ring::Ring::write.pointer_dereference.30
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 126: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 127: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 128: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 129: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 130: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 131: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 132: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.7
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 133: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.8
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 134: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.9
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 135: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.10
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 136: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.11
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 137: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.12
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 138: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.13
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 139: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.14
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 140: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.15
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 141: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.16
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 142: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.17
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 143: <std::option::Option<u8> as std::cmp::PartialEq>::eq.pointer_dereference.18
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/option.rs:2439:15 in function <std::option::Option<u8> as std::cmp::PartialEq>::eq
+
+Check 144: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:54 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 145: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:54 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 146: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:54 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 147: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:54 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 148: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:54 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 149: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:54 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 150: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.7
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:63 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 151: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.8
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:63 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 152: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.9
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:63 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 153: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.10
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:63 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 154: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.11
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:63 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+Check 155: std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq.pointer_dereference.12
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: ../../../../home/runner/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/cmp.rs:2153:63 in function std::cmp::impls::<impl std::cmp::PartialEq for u8>::eq
+
+
+SUMMARY:
+ ** 0 of 155 failed
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.17443688s
+
+Checking harness harnesses::verification::proof_write...
+CBMC 6.11.0 (cbmc-6.11.0)
+CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux
+Reading GOTO program from file /tmp/opencode/kani-gate-smoke/target/kani/x86_64-unknown-linux-gnu/debug/build/ring-buffer-kani/a100735fd5c78a63/out/ring_buffer_kani-a100735fd5c78a63__RNvNtNtCsgGbPSeSe0hj_16ring_buffer_kani9harnesses12verification11proof_write.out
+Generating GOTO Program
+Adding CPROVER library (x86_64)
+Removal of function pointers and virtual functions
+Generic Property Instrumentation
+Running with 16 object bits, 48 offset bits (user-specified)
+Starting Bounded Model Checking
+Runtime Symex: 0.0121344s
+size of program expression: 416 steps
+slicing removed 263 assignments
+Generated 64 VCC(s), 7 remaining after simplification
+Runtime Postprocess Equation: 5.7506e-05s
+Passing problem to propositional reduction
+converting SSA
+Runtime Convert SSA: 0.000517024s
+Running propositional reduction
+Post-processing
+Runtime Post-process: 6.615e-06s
+Solving with CaDiCaL 3.0.0
+204 variables, 198 clauses
+SAT checker: instance is SATISFIABLE
+Runtime Solver: 6.6073e-05s
+Runtime decision procedure: 0.000638565s
+
+RESULTS:
+Check 1: ring::Ring::write.assertion.1
+	 - Status: SUCCESS
+	 - Description: "attempt to add with overflow"
+	 - Location: src/ring.rs:30:24 in function ring::Ring::write
+
+Check 2: ring::Ring::write.assertion.2
+	 - Status: SUCCESS
+	 - Description: "attempt to calculate the remainder with a divisor of zero"
+	 - Location: src/ring.rs:30:24 in function ring::Ring::write
+
+Check 3: ring::Ring::write.arithmetic_overflow.1
+	 - Status: SUCCESS
+	 - Description: "attempt to calculate the remainder with a divisor of zero"
+	 - Location: src/ring.rs:30:24 in function ring::Ring::write
+
+Check 4: ring::Ring::write.assertion.3
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 5: ring::Ring::write.assertion.4
+	 - Status: SUCCESS
+	 - Description: "attempt to add with overflow"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 6: spec::rb_write_post.assertion.1
+	 - Status: SUCCESS
+	 - Description: "attempt to add with overflow"
+	 - Location: src/spec.rs:17:24 in function spec::rb_write_post
+
+Check 7: harnesses::verification::proof_write.assertion.1
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_write_post(before, wrote, after)"
+	 - Location: src/harnesses.rs:25:9 in function harnesses::verification::proof_write
+
+Check 8: harnesses::verification::proof_write.assertion.2
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_count_in_range(after)"
+	 - Location: src/harnesses.rs:26:9 in function harnesses::verification::proof_write
+
+Check 9: ring::Ring::count.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 10: ring::Ring::count.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 11: ring::Ring::count.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 12: ring::Ring::count.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 13: ring::Ring::count.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 14: ring::Ring::count.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 15: ring::Ring::write.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 16: ring::Ring::write.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 17: ring::Ring::write.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 18: ring::Ring::write.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 19: ring::Ring::write.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 20: ring::Ring::write.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:29:12 in function ring::Ring::write
+
+Check 21: ring::Ring::write.pointer_dereference.7
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 22: ring::Ring::write.pointer_dereference.8
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 23: ring::Ring::write.pointer_dereference.9
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 24: ring::Ring::write.pointer_dereference.10
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 25: ring::Ring::write.pointer_dereference.11
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 26: ring::Ring::write.pointer_dereference.12
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:30:25 in function ring::Ring::write
+
+Check 27: ring::Ring::write.pointer_dereference.13
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 28: ring::Ring::write.pointer_dereference.14
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 29: ring::Ring::write.pointer_dereference.15
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 30: ring::Ring::write.pointer_dereference.16
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 31: ring::Ring::write.pointer_dereference.17
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 32: ring::Ring::write.pointer_dereference.18
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:30:37 in function ring::Ring::write
+
+Check 33: ring::Ring::write.pointer_dereference.19
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 34: ring::Ring::write.pointer_dereference.20
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 35: ring::Ring::write.pointer_dereference.21
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 36: ring::Ring::write.pointer_dereference.22
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 37: ring::Ring::write.pointer_dereference.23
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 38: ring::Ring::write.pointer_dereference.24
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 39: ring::Ring::write.array_bounds.1
+	 - Status: SUCCESS
+	 - Description: "index out of bounds: the length is less than or equal to the given index"
+	 - Location: src/ring.rs:31:13 in function ring::Ring::write
+
+Check 40: pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+
+Check 41: pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+
+Check 42: pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+
+Check 43: pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+
+Check 44: pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+
+Check 45: pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+
+Check 46: ring::Ring::write.pointer_dereference.25
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 47: ring::Ring::write.pointer_dereference.26
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 48: ring::Ring::write.pointer_dereference.27
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 49: ring::Ring::write.pointer_dereference.28
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 50: ring::Ring::write.pointer_dereference.29
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+Check 51: ring::Ring::write.pointer_dereference.30
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:32:13 in function ring::Ring::write
+
+
+SUMMARY:
+ ** 0 of 51 failed
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.04752171s
+
+Checking harness harnesses::verification::proof_new...
+CBMC 6.11.0 (cbmc-6.11.0)
+CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux
+Reading GOTO program from file /tmp/opencode/kani-gate-smoke/target/kani/x86_64-unknown-linux-gnu/debug/build/ring-buffer-kani/a100735fd5c78a63/out/ring_buffer_kani-a100735fd5c78a63__RNvNtNtCsgGbPSeSe0hj_16ring_buffer_kani9harnesses12verification9proof_new.out
+Generating GOTO Program
+Adding CPROVER library (x86_64)
+Removal of function pointers and virtual functions
+Generic Property Instrumentation
+Running with 16 object bits, 48 offset bits (user-specified)
+Starting Bounded Model Checking
+Runtime Symex: 0.00547857s
+size of program expression: 185 steps
+slicing removed 112 assignments
+Generated 8 VCC(s), 1 remaining after simplification
+Runtime Postprocess Equation: 7.2284e-05s
+Passing problem to propositional reduction
+converting SSA
+Runtime Convert SSA: 0.000416207s
+Running propositional reduction
+Post-processing
+Runtime Post-process: 1.4638e-05s
+Solving with CaDiCaL 3.0.0
+66 variables, 66 clauses
+SAT checker: instance is SATISFIABLE
+Runtime Solver: 0.000118067s
+Runtime decision procedure: 0.000625541s
+
+RESULTS:
+Check 1: harnesses::verification::proof_new.assertion.1
+	 - Status: SUCCESS
+	 - Description: "assertion failed: rb_count_in_range(r.count())"
+	 - Location: src/harnesses.rs:14:9 in function harnesses::verification::proof_new
+
+Check 2: ring::Ring::count.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer NULL"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 3: ring::Ring::count.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer invalid"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 4: ring::Ring::count.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: deallocated dynamic object"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 5: ring::Ring::count.pointer_dereference.4
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 6: ring::Ring::count.pointer_dereference.5
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+Check 7: ring::Ring::count.pointer_dereference.6
+	 - Status: SUCCESS
+	 - Description: "dereference failure: invalid integer address"
+	 - Location: src/ring.rs:54:9 in function ring::Ring::count
+
+
+SUMMARY:
+ ** 0 of 7 failed
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.034931485s
+
+Manual Harness Summary:
+Complete - 4 successfully verified harnesses, 0 failures, 4 total.
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.01s

@@ -145,6 +145,13 @@ jobs:
             --out examples/rust-generic/pdd/results/receipt.md \
             --json examples/rust-generic/pdd/results/receipt.json || true
           cat examples/rust-generic/pdd/results/receipt.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: fva-mcp integration-provers tests (MCP client runs Kani for real)
+        env:
+          OPEN_PDD_BIN: /home/runner/.cargo/bin/open-pdd
+          RUSTUP_TOOLCHAIN: nightly-2026-08-21
+        run: |
+          export PATH="${FVA_TOOLS:-/opt/fva-tools}/bin:$HOME/.cargo/bin:$PATH"
+          cargo test -p fva-mcp --features integration-provers
 
   mcp:
     name: fva-mcp (unit + integration against the pinned open-pdd)
