@@ -10,3 +10,20 @@ workspace = true
 
 [dependencies]
 fva-schema = { path = "../fva-schema" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rmcp = { version = "3", features = ["transport-io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
+sha2 = "0.10"
+hmac = "0.12"
+digest = "0.10"
+
+[features]
+default = []
+# Integration tests that need the open-pdd binary on disk (OPEN_PDD_BIN or
+# PATH). CI runs them explicitly; the unit tests need nothing.
+integration = []
+
+[dev-dependencies]
+tempfile = "3"
+rmcp = "3.13.0"

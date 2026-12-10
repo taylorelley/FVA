@@ -145,3 +145,23 @@ jobs:
             --out examples/rust-generic/pdd/results/receipt.md \
             --json examples/rust-generic/pdd/results/receipt.json || true
           cat examples/rust-generic/pdd/results/receipt.md >> "$GITHUB_STEP_SUMMARY" || true
+
+  mcp:
+    name: fva-mcp (unit + integration against the pinned open-pdd)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build open-pdd at the pinned rev
+        run: |
+          set -euo pipefail
+          . ./toolchain/versions.env
+          git clone -q https://github.com/taylorelley/open-pdd.git /tmp/open-pdd
+          git -C /tmp/open-pdd checkout -q "$OPEN_PDD_REV"
+          cargo install -q --locked --path /tmp/open-pdd/crates/open-pdd
+      - name: Unit tests
+        run: cargo test -p fva-mcp
+      - name: Integration tests (CLI twin vs the generic example)
+        env:
+          OPEN_PDD_BIN: /home/runner/.cargo/bin/open-pdd
+        run: cargo test -p fva-mcp --features integration

@@ -1,0 +1,186 @@
+//! The MCP server: one tool per policy-relevant action.
+//!
+//! Read-only tools: fva_check, fva_prove. Writing tools (fva_lock,
+//! fva_apply_repair, fva_export_evidence) require an approval token issued
+//! by the harness; without a valid token they refuse (BUILD_BRIEF.md §3.7).
+
+use crate::core::Core;
+// The schemars crate rmcp itself uses, so the derive macros and rmcp agree
+// on versions.
+use rmcp::schemars;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::{tool_router, tool, ErrorData, Json};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub struct FvaMcpServer {
+    core: Core,
+}
+
+impl FvaMcpServer {
+    pub fn new(core: Core) -> Self {
+        Self { core }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct CheckInput {
+    /// Directory containing open-pdd.toml (or the crate root).
+    pub config_dir: String,
+    /// Gate names to run (empty = the static set).
+    #[serde(default)]
+    pub gates: Vec<String>,
+    /// Run every gate (verify, test, mutate included).
+    #[serde(default)]
+    pub all: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ProveInput {
+    /// Directory containing open-pdd.toml (or the crate root).
+    pub config_dir: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct WriteInput {
+    /// Directory containing open-pdd.toml (or the crate root).
+    pub config_dir: String,
+    /// Approval token issued by the harness (see Core::require_approval).
+    pub approval_token: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RepairInput {
+    /// Directory containing open-pdd.toml (or the crate root).
+    pub config_dir: String,
+    /// Approval token issued by the harness.
+    pub approval_token: String,
+    /// The unified diff to apply (proposal from the agent, never auto-applied).
+    pub diff: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ExportInput {
+    /// Directory containing open-pdd.toml (or the crate root).
+    pub config_dir: String,
+    /// Approval token issued by the harness.
+    pub approval_token: String,
+    /// Where to write the evidence bundle.
+    pub out_dir: String,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct CheckOutput {
+    pub report: serde_json::Value,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct ProveOutput {
+    /// The unified result as JSON (the generated type does not carry a
+    /// schemars impl; the schema-golden tests validate this shape).
+    pub result: serde_json::Value,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct MessageOutput {
+    pub message: String,
+}
+
+#[tool_router(server_handler)]
+impl FvaMcpServer {
+    #[tool(
+        name = "fva_check",
+        description = "Run open-pdd gates on a crate and return the JSON report. Read-only."
+    )]
+    fn check(
+        &self,
+        Parameters(CheckInput {
+            config_dir,
+            gates,
+            all,
+        }): Parameters<CheckInput>,
+    ) -> Result<Json<CheckOutput>, ErrorData> {
+        let report = self
+            .core
+            .check(&PathBuf::from(config_dir), &gates, all)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(Json(CheckOutput { report }))
+    }
+
+    #[tool(
+        name = "fva_prove",
+        description = "Run the verify gate and return the unified prover result (verdict, prover identity, assumptions, coverage, log path). Read-only."
+    )]
+    fn prove(
+        &self,
+        Parameters(ProveInput { config_dir }): Parameters<ProveInput>,
+    ) -> Result<Json<ProveOutput>, ErrorData> {
+        let result = self
+            .core
+            .prove(&PathBuf::from(config_dir))
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let value = serde_json::to_value(&result).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        Ok(Json(ProveOutput { result: value }))
+    }
+
+    #[tool(
+        name = "fva_lock",
+        description = "Write the open-pdd lock file (the approver's action after spec review). Requires an approval token."
+    )]
+    fn lock(
+        &self,
+        Parameters(WriteInput {
+            config_dir,
+            approval_token,
+        }): Parameters<WriteInput>,
+    ) -> Result<Json<MessageOutput>, ErrorData> {
+        let message = self
+            .core
+            .lock(&PathBuf::from(config_dir), &approval_token)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(Json(MessageOutput { message }))
+    }
+
+    #[tool(
+        name = "fva_apply_repair",
+        description = "Apply an agent-proposed repair diff to the working tree (never committed, never auto-merged). Requires an approval token."
+    )]
+    fn apply_repair(
+        &self,
+        Parameters(RepairInput {
+            config_dir,
+            approval_token,
+            diff,
+        }): Parameters<RepairInput>,
+    ) -> Result<Json<MessageOutput>, ErrorData> {
+        let message = self
+            .core
+            .apply_repair(&PathBuf::from(config_dir), &approval_token, &diff)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(Json(MessageOutput { message }))
+    }
+
+    #[tool(
+        name = "fva_export_evidence",
+        description = "Write an evidence bundle (receipt with results, gate results, manifest). Requires an approval token (assurance-lead role)."
+    )]
+    fn export_evidence(
+        &self,
+        Parameters(ExportInput {
+            config_dir,
+            approval_token,
+            out_dir,
+        }): Parameters<ExportInput>,
+    ) -> Result<Json<MessageOutput>, ErrorData> {
+        let message = self
+            .core
+            .export_evidence(
+                &PathBuf::from(config_dir),
+                &approval_token,
+                &PathBuf::from(out_dir),
+            )
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(Json(MessageOutput { message }))
+    }
+}

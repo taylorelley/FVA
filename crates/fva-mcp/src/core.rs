@@ -1,0 +1,449 @@
+//! The fva-mcp command core: the open-pdd wrapper, the prover-result
+//! mapping and the approval tokens. Both the MCP server and the CLI twin
+//! run on this; there is no second implementation of any policy here.
+//!
+//! Policy anchors (BUILD_BRIEF.md §3):
+//! - a verdict is only ever reported with the identity of the prover that
+//!   produced it (the result schema requires it);
+//! - every writing action needs a valid approval token (HMAC with the
+//!   harness secret, single action+target, short lifetime);
+//! - nothing here calls the network.
+
+use fva_schema::{FvaProverResult, Prover};
+use serde_json::Value;
+use sha2::Sha256;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// How long an approval token stays valid, seconds.
+pub const TOKEN_LIFETIME_SECS: u64 = 600;
+
+/// Where the core finds open-pdd and the approval secret.
+#[derive(Debug, Clone)]
+pub struct Core {
+    /// The open-pdd binary, from OPEN_PDD_BIN or PATH.
+    pub open_pdd: PathBuf,
+    /// The approval secret file (.fva/secret by default).
+    pub secret_path: PathBuf,
+}
+
+impl Core {
+    pub fn discover(secret_path: Option<PathBuf>) -> Result<Self, String> {
+        let open_pdd = match std::env::var_os("OPEN_PDD_BIN") {
+            Some(p) => PathBuf::from(p),
+            None => PathBuf::from("open-pdd"),
+        };
+        let secret_path = secret_path.unwrap_or_else(|| {
+            std::env::var_os("FVA_SECRET_FILE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(".fva/secret"))
+        });
+        Ok(Self { open_pdd, secret_path })
+    }
+
+    fn run_open_pdd(&self, args: &[&str], cwd: &Path) -> Result<std::process::Output, String> {
+        Command::new(&self.open_pdd)
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .map_err(|e| {
+                format!(
+                    "could not run open-pdd at {}: {e}",
+                    self.open_pdd.display()
+                )
+            })
+    }
+
+    /// `open-pdd check --json` (plus any gate selection), parsed.
+    pub fn check(
+        &self,
+        config_dir: &Path,
+        gates: &[String],
+        all: bool,
+    ) -> Result<Value, String> {
+        let mut args = vec![
+            "--config".to_string(),
+            config_dir.display().to_string(),
+            "check".to_string(),
+        ];
+        if all {
+            args.push("--all".to_string());
+        }
+        for g in gates {
+            args.push("--gate".to_string());
+            args.push(g.clone());
+        }
+        args.push("--json".to_string());
+        let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let out = self
+            .run_open_pdd(&arg_refs, &std::env::current_dir().unwrap_or_default())
+            .map_err(|e| e.to_string())?;
+        if !out.stdout.is_empty() {
+            return serde_json::from_slice(&out.stdout)
+                .map_err(|e| format!("open-pdd printed no JSON: {e}"));
+        }
+        Err(format!(
+            "open-pdd check failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ))
+    }
+
+    /// Run the verify gate and map its outcome to the unified result
+    /// schema. The mapping is deliberately conservative:
+    /// - gate pass -> proved (with the prover identity open-pdd recorded);
+    /// - gate fail mentioning undecided goals/timeout -> timeout;
+    /// - gate fail because the tool did not run -> unknown;
+    /// - any other gate fail -> failed, with the findings as the
+    ///   counterexample input (best effort until M4's triage extracts real
+    ///   counterexamples).
+    pub fn prove(&self, config_dir: &Path) -> Result<FvaProverResult, String> {
+        let report = self.check(config_dir, &["verify".to_string()], false)?;
+        let gates = report["gates"].as_array().ok_or("no gates in the report")?;
+        let verify = gates
+            .iter()
+            .find(|g| g["gate"].as_str() == Some("verify"))
+            .ok_or("the verify gate did not run")?;
+        let status = verify["status"].as_str().unwrap_or("fail");
+        let summary = verify["summary"].as_str().unwrap_or("").to_string();
+        let data = &verify["data"];
+        let prover_name = data["prover"]
+            .as_str()
+            .or(data["prover_name"].as_str())
+            .unwrap_or("unknown")
+            .to_string();
+        let prover_version = data["prover_version"]
+            .as_str()
+            .or(data["verus_version"].as_str())
+            .unwrap_or("unknown")
+            .to_string();
+        let findings: Vec<String> = verify["findings"]
+            .as_array()
+            .map(|fs| {
+                fs.iter()
+                    .filter_map(|f| f["message"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let findings_text = findings.join("; ");
+        let lower = findings_text.to_lowercase();
+
+        let verdict = if status == "pass" {
+            "proved"
+        } else if lower.contains("undecided") || lower.contains("timeout") {
+            "timeout"
+        } else if lower.contains("did not run") || lower.contains("not available") {
+            "unknown"
+        } else {
+            "failed"
+        };
+
+        let counterexample = if verdict == "failed" {
+            Some(fva_schema::Counterexample {
+                input: if findings_text.is_empty() {
+                    "no finding text recorded".to_string()
+                } else {
+                    findings_text.clone()
+                },
+                trace: None,
+                replayable_test: None,
+            })
+        } else {
+            None
+        };
+
+        // The raw prover log lives in the config's results directory.
+        let log_path = format!("{}/verify-output.txt", config_dir.display());
+        Ok(FvaProverResult {
+            verdict: match verdict {
+                "proved" => fva_schema::Verdict::Proved,
+                "failed" => fva_schema::Verdict::Failed,
+                "unknown" => fva_schema::Verdict::Unknown,
+                _ => fva_schema::Verdict::Timeout,
+            },
+            prover: Prover {
+                name: prover_name,
+                version: prover_version,
+            },
+            assumptions: Vec::new(),
+            coverage: fva_schema::Coverage { summary },
+            log_path,
+            counterexample,
+            gates: vec![],
+        })
+    }
+
+    /// Writing actions. Each verifies an approval token first; a missing,
+    /// malformed, wrong-action or expired token is a refusal, never a
+    /// partial action.
+    pub fn lock(&self, config_dir: &Path, token: &str) -> Result<String, String> {
+        self.require_approval(token, "lock", &config_dir.display().to_string())?;
+        let out = self.run_open_pdd(
+            &[
+                "--config",
+                &config_dir.display().to_string(),
+                "lock",
+            ],
+            &std::env::current_dir().unwrap_or_default(),
+        )?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(format!(
+                "open-pdd lock failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ))
+        }
+    }
+
+    /// Apply a unified diff after approval. The diff is applied with
+    /// `git apply` inside the config directory; nothing is committed.
+    pub fn apply_repair(
+        &self,
+        config_dir: &Path,
+        token: &str,
+        diff: &str,
+    ) -> Result<String, String> {
+        self.require_approval(token, "repair", &config_dir.display().to_string())?;
+        let mut child = Command::new("git")
+            .args(["apply", "-"])
+            .current_dir(config_dir)
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("git apply could not run: {e}"))?;
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .ok_or("git apply stdin unavailable")?
+            .write_all(diff.as_bytes())
+            .map_err(|e| format!("could not write the diff: {e}"))?;
+        let out = child.wait_with_output().map_err(|e| format!("git apply: {e}"))?;
+        if out.status.success() {
+            Ok("repair applied (uncommitted)".into())
+        } else {
+            Err(format!(
+                "git apply refused the diff: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        }
+    }
+
+    /// Export an evidence bundle after approval: receipt with results, the
+    /// gate results and a manifest naming every file and the replay
+    /// command (the full one-command replay lands with M7).
+    pub fn export_evidence(
+        &self,
+        config_dir: &Path,
+        token: &str,
+        out_dir: &Path,
+    ) -> Result<String, String> {
+        self.require_approval(token, "export", &out_dir.display().to_string())?;
+        std::fs::create_dir_all(out_dir).map_err(|e| format!("cannot create {out_dir:?}: {e}"))?;
+        let cfg = config_dir.display().to_string();
+        let out = self.run_open_pdd(
+            &[
+                "--config",
+                &cfg,
+                "receipt",
+                "--with-results",
+                "--out",
+                &out_dir.join("receipt.md").display().to_string(),
+                "--json",
+                &out_dir.join("receipt.json").display().to_string(),
+            ],
+            &std::env::current_dir().unwrap_or_default(),
+        )?;
+        if !out.status.success() {
+            return Err(format!(
+                "receipt failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        // Copy the gate results next to the receipt.
+        let results = config_dir.join("pdd/results");
+        if results.is_dir() {
+            copy_dir_recursive(&results, &out_dir.join("results"))?;
+        }
+        let manifest = serde_json::json!({
+            "format": "fva-evidence-bundle",
+            "format_version": 1,
+            "config": cfg,
+            "contents": ["receipt.md", "receipt.json", "results/"],
+            "replay": "M7 lands the one-command replay; until then reproduce from the pinned toolchain (toolchain/versions.env).",
+        });
+        std::fs::write(
+            out_dir.join("manifest.json"),
+            serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+        )
+        .map_err(|e| format!("cannot write the manifest: {e}"))?;
+        Ok(format!("evidence bundle written to {}", out_dir.display()))
+    }
+
+    fn secret(&self) -> Result<Vec<u8>, String> {
+        if let Ok(s) = std::env::var("FVA_APPROVAL_SECRET") {
+            return Ok(s.into_bytes());
+        }
+        std::fs::read(&self.secret_path)
+            .map(|b| {
+                String::from_utf8_lossy(&b)
+                    .trim_end()
+                    .as_bytes()
+                    .to_vec()
+            })
+            .map_err(|e| {
+                format!(
+                    "no approval secret at {} ({e}); the harness issues it, or set FVA_APPROVAL_SECRET",
+                    self.secret_path.display()
+                )
+            })
+    }
+
+    /// HMAC-SHA256(secret, "action|target|unix") as hex, plus the unix time.
+    pub fn issue_token(&self, action: &str, target: &str) -> Result<String, String> {
+        let secret = self.secret()?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| format!("clock error: {e}"))?
+            .as_secs();
+        Ok(hmac_hex(&secret, &format!("{action}|{target}|{now}")) + "|" + &now.to_string())
+    }
+
+    /// Verify a token for one action+target inside the lifetime window.
+    pub fn require_approval(&self, token: &str, action: &str, target: &str) -> Result<(), String> {
+        let (sig, when) = token
+            .split_once('|')
+            .ok_or_else(|| "approval token refused: malformed".to_string())?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| format!("clock error: {e}"))?
+            .as_secs();
+        let issued: u64 = when
+            .parse()
+            .map_err(|_| "approval token refused: malformed timestamp".to_string())?;
+        if now.saturating_sub(issued) > TOKEN_LIFETIME_SECS {
+            return Err("approval token refused: expired".into());
+        }
+        let secret = self.secret()?;
+        let expected = hmac_hex(&secret, &format!("{action}|{target}|{issued}"));
+        if !constant_time_eq(sig.as_bytes(), expected.as_bytes()) {
+            return Err(format!(
+                "approval token refused: not valid for {action} on {target}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn hmac_hex(secret: &[u8], message: &str) -> String {
+    use hmac::Mac;
+    let mut mac =
+        <hmac::Hmac<Sha256> as digest::KeyInit>::new_from_slice(secret)
+        .expect("HMAC accepts any key length");
+    mac.update(message.as_bytes());
+    let out = mac.finalize().into_bytes();
+    out.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("cannot create {to:?}: {e}"))?;
+    for e in std::fs::read_dir(from).map_err(|e| format!("cannot read {from:?}: {e}"))? {
+        let e = e.map_err(|e| format!("{e}"))?;
+        let dest = to.join(e.file_name());
+        if e.file_type().map_err(|e| format!("{e}"))?.is_dir() {
+            copy_dir_recursive(&e.path(), &dest)?;
+        } else {
+            std::fs::copy(e.path(), &dest).map_err(|e| format!("cannot copy to {dest:?}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn core_with_secret(dir: &Path) -> Core {
+        let secret_path = dir.join("secret");
+        std::fs::write(&secret_path, "test-secret-value").unwrap();
+        Core {
+            open_pdd: PathBuf::from("open-pdd"),
+            secret_path,
+        }
+    }
+
+    #[test]
+    fn token_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_with_secret(dir.path());
+        let token = core.issue_token("lock", "examples/rust-generic").unwrap();
+        core.require_approval(&token, "lock", "examples/rust-generic")
+            .unwrap();
+    }
+
+    #[test]
+    fn token_for_another_action_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_with_secret(dir.path());
+        let token = core.issue_token("lock", "examples/rust-generic").unwrap();
+        let err = core
+            .require_approval(&token, "export", "examples/rust-generic")
+            .unwrap_err();
+        assert!(err.contains("refused"), "{err}");
+    }
+
+    #[test]
+    fn token_for_another_target_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_with_secret(dir.path());
+        let token = core.issue_token("lock", "examples/rust-generic").unwrap();
+        assert!(core.require_approval(&token, "lock", "other").is_err());
+    }
+
+    #[test]
+    fn expired_token_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_with_secret(dir.path());
+        // Forge an old timestamp: the signature must match the old time,
+        // which only the secret holder can do — the window check still
+        // refuses it.
+        let secret = core.secret().unwrap();
+        let old = 1_000_000u64;
+        let sig = hmac_hex(&secret, &format!("lock|t|{old}"));
+        let token = format!("{sig}|{old}");
+        let err = core.require_approval(&token, "lock", "t").unwrap_err();
+        assert!(err.contains("expired"), "{err}");
+    }
+
+    #[test]
+    fn missing_secret_is_a_clear_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core {
+            open_pdd: PathBuf::from("open-pdd"),
+            secret_path: dir.path().join("nope"),
+        };
+        std::env::remove_var("FVA_APPROVAL_SECRET");
+        assert!(core.issue_token("lock", "t").is_err());
+        assert!(core.require_approval("x|1", "lock", "t").is_err());
+    }
+
+    #[test]
+    fn malformed_tokens_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_with_secret(dir.path());
+        assert!(core.require_approval("nonsense", "lock", "t").is_err());
+        assert!(core.require_approval("aaaa|not-a-number", "lock", "t").is_err());
+    }
+}

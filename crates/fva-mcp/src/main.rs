@@ -1,24 +1,249 @@
-//! `fva-mcp` — the FVA tool layer.
+//! `fva-mcp` — the FVA tool layer: one MCP server with a CLI twin.
 //!
-//! M0 scaffold: prints the version. M3 turns this into the MCP server and
-//! its CLI twin (brief section 4: "MCP server ... Read-only tools by
-//! default; anything that writes needs an approval token from the harness").
+//! `fva-mcp serve` runs the MCP server on stdio. Every other command is
+//! the CLI twin of one server tool, with the same policies (read-only by
+//! default; writing actions need an approval token from the harness).
+//! Human-readable output by default, `--json` everywhere.
 
-use fva_schema::SCHEMA_VERSION;
+mod core;
+mod server;
 
-fn main() {
-    println!(
-        "fva-mcp {} (schema {})",
-        env!("CARGO_PKG_VERSION"),
-        SCHEMA_VERSION
-    );
+use core::Core;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "\
+fva-mcp: the FVA tool layer (MCP server + CLI twin)
+
+Usage:
+  fva-mcp serve
+  fva-mcp check [--config <dir>] [--gate <name>]... [--all] [--json]
+  fva-mcp prove [--config <dir>] [--json]
+  fva-mcp lock --config <dir> --token <approval-token>
+  fva-mcp repair --config <dir> --token <approval-token> --diff <path>
+  fva-mcp export --config <dir> --token <approval-token> --out <dir>
+  fva-mcp issue-token --action <name> --target <target>
+  fva-mcp --version | --help
+
+Writing actions (lock, repair, export) refuse without a valid approval
+token issued by the harness (HMAC, per action+target, 10-minute lifetime).
+open-pdd is found via OPEN_PDD_BIN or PATH; the approval secret via
+FVA_SECRET_FILE or .fva/secret (FVA_APPROVAL_SECRET overrides).";
+
+struct Args {
+    command: String,
+    config: PathBuf,
+    gates: Vec<String>,
+    all: bool,
+    json: bool,
+    token: Option<String>,
+    action: Option<String>,
+    target: Option<String>,
+    diff: Option<PathBuf>,
+    out: Option<PathBuf>,
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn version_is_printed() {
-        // Scaffold test: the binary's version string is stable.
-        assert!(env!("CARGO_PKG_VERSION") == "0.1.0");
+fn parse() -> Result<Args, String> {
+    let mut it = std::env::args().skip(1);
+    let mut a = Args {
+        command: String::new(),
+        config: PathBuf::from("."),
+        gates: Vec::new(),
+        all: false,
+        json: false,
+        token: None,
+        action: None,
+        target: None,
+        diff: None,
+        out: None,
+    };
+    let value = |it: &mut dyn Iterator<Item = String>, flag: &str| {
+        it.next().ok_or_else(|| format!("{flag} needs a value"))
+    };
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Err(String::new());
+            }
+            "-V" | "--version" => {
+                println!("fva-mcp {}", env!("CARGO_PKG_VERSION"));
+                return Err(String::new());
+            }
+            "--config" | "-c" => a.config = PathBuf::from(value(&mut it, "--config")?),
+            "--gate" => a.gates.push(value(&mut it, "--gate")?),
+            "--all" => a.all = true,
+            "--json" => a.json = true,
+            "--token" => a.token = Some(value(&mut it, "--token")?),
+            "--action" => a.action = Some(value(&mut it, "--action")?),
+            "--target" => a.target = Some(value(&mut it, "--target")?),
+            "--diff" => a.diff = Some(PathBuf::from(value(&mut it, "--diff")?)),
+            "--out" => a.out = Some(PathBuf::from(value(&mut it, "--out")?)),
+            s if s.starts_with('-') => return Err(format!("unknown option {s}")),
+            s if a.command.is_empty() => a.command = s.to_string(),
+            s => return Err(format!("unexpected argument {s}")),
+        }
+    }
+    if a.command.is_empty() {
+        return Err("no command given".into());
+    }
+    Ok(a)
+}
+
+fn main() -> ExitCode {
+    let args = match parse() {
+        Ok(a) => a,
+        Err(e) => {
+            if !e.is_empty() {
+                eprintln!("fva-mcp: {e}\n\n{USAGE}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let core = match Core::discover(None) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("fva-mcp: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&core, &args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("fva-mcp: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run(core: &Core, a: &Args) -> Result<(), String> {
+    match a.command.as_str() {
+        "serve" => {
+            let rt = tokio::runtime::Runtime::new().map_err(|e| format!("runtime: {e}"))?;
+            rt.block_on(serve(core))?;
+            Ok(())
+        }
+        "check" => {
+            let report = core.check(&a.config, &a.gates, a.all)?;
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+            } else {
+                print_text_check(&report);
+            }
+            Ok(())
+        }
+        "prove" => {
+            let result = core.prove(&a.config)?;
+            if a.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&result).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "{} — {} {} ({}), log: {}",
+                    verdict_word(&result),
+                    result.prover.name,
+                    result.prover.version,
+                    result.coverage.summary,
+                    result.log_path
+                );
+                if let Some(cx) = &result.counterexample {
+                    println!("counterexample: {}", cx.input);
+                }
+            }
+            Ok(())
+        }
+        "lock" => {
+            let token = a.token.as_deref().ok_or("lock needs --token (approval from the harness)")?;
+            let msg = core.lock(&a.config, token)?;
+            println!("{msg}");
+            Ok(())
+        }
+        "repair" => {
+            let token =
+                a.token.as_deref().ok_or("repair needs --token (approval from the harness)")?;
+            let diff_path = a
+                .diff
+                .as_ref()
+                .ok_or("repair needs --diff <path to a unified diff>")?;
+            let diff = std::fs::read_to_string(diff_path)
+                .map_err(|e| format!("cannot read {diff_path:?}: {e}"))?;
+            let msg = core.apply_repair(&a.config, token, &diff)?;
+            println!("{msg}");
+            Ok(())
+        }
+        "export" => {
+            let token =
+                a.token.as_deref().ok_or("export needs --token (assurance-lead approval)")?;
+            let out = a
+                .out
+                .as_ref()
+                .ok_or("export needs --out <directory>")?;
+            let msg = core.export_evidence(&a.config, token, out)?;
+            println!("{msg}");
+            Ok(())
+        }
+        "issue-token" => {
+            let action = a
+                .action
+                .as_deref()
+                .ok_or("issue-token needs --action")?;
+            let target = a
+                .target
+                .as_deref()
+                .ok_or("issue-token needs --target")?;
+            println!("{}", core.issue_token(action, target)?);
+            Ok(())
+        }
+        c => Err(format!("unknown command {c}")),
+    }
+}
+
+async fn serve(core: &Core) -> Result<(), String> {
+    use rmcp::ServiceExt;
+    let server = server::FvaMcpServer::new(core.clone());
+    let service = server
+        .serve(rmcp::transport::stdio())
+        .await
+        .map_err(|e| format!("MCP serve failed: {e}"))?;
+    service
+        .waiting()
+        .await
+        .map_err(|e| format!("MCP server error: {e}"))?;
+    Ok(())
+}
+
+fn verdict_word(r: &fva_schema::FvaProverResult) -> &'static str {
+    match r.verdict {
+        fva_schema::Verdict::Proved => "proved",
+        fva_schema::Verdict::Failed => "failed",
+        fva_schema::Verdict::Unknown => "unknown",
+        fva_schema::Verdict::Timeout => "timeout",
+    }
+}
+
+fn print_text_check(report: &serde_json::Value) {
+    let status = report["status"].as_str().unwrap_or("?");
+    println!("open-pdd check: {}", status);
+    if let Some(gates) = report["gates"].as_array() {
+        for g in gates {
+            println!(
+                "  {:<6} {:<14} {}",
+                g["gate"].as_str().unwrap_or("?"),
+                g["status"].as_str().unwrap_or("?"),
+                g["summary"].as_str().unwrap_or("")
+            );
+            if let Some(findings) = g["findings"].as_array() {
+                for f in findings {
+                    println!(
+                        "    {} [{}] {}",
+                        f["severity"].as_str().unwrap_or("?"),
+                        f["location"].as_str().unwrap_or(""),
+                        f["message"].as_str().unwrap_or("")
+                    );
+                }
+            }
+        }
     }
 }
