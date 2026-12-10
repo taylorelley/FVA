@@ -180,6 +180,23 @@ install_c_tools() {
   else
     log "c tools: present (cbmc $(cbmc --version 2>/dev/null | head -1))"
   fi
+  # The distribution's CBMC/AFL++ version depends on the platform; the
+  # pins in versions.env were validated on Debian trixie. Report the
+  # actual version honestly; verdict-bearing runs use the flake's pins.
+  if have cbmc && [ -n "$CBMC_VERSION" ]; then
+    local actual
+    actual="$(cbmc --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
+    if [ "$actual" != "$CBMC_VERSION" ]; then
+      log "cbmc: platform provides ${actual:-unknown}, pin was validated at $CBMC_VERSION (Debian trixie); the flake pins the toolchain for verdict-bearing runs"
+    fi
+  fi
+  if have afl-fuzz && [ -n "$AFL_VERSION" ]; then
+    local afl_actual
+    afl_actual="$(afl-fuzz --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+[a-z]?' | head -1)"
+    if [ "$afl_actual" != "$AFL_VERSION" ]; then
+      log "afl++: platform provides ${afl_actual:-unknown}, pin was validated at $AFL_VERSION"
+    fi
+  fi
 }
 
 # z3 fallback: only reached when no Verus bundle was found (install_verus
