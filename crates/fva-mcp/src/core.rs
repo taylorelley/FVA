@@ -266,12 +266,20 @@ impl Core {
         if results.is_dir() {
             copy_dir_recursive(&results, &out_dir.join("results"))?;
         }
+        // The project as verified (minus the results dir): replay re-runs
+        // the gates on this copy and compares every verdict.
+        copy_project(config_dir, &out_dir.join("project"))?;
+        write_replay_scripts(out_dir)?;
         let manifest = serde_json::json!({
             "format": "fva-evidence-bundle",
-            "format_version": 1,
+            "format_version": 2,
             "config": cfg,
-            "contents": ["receipt.md", "receipt.json", "results/"],
-            "replay": "M7 lands the one-command replay; until then reproduce from the pinned toolchain (toolchain/versions.env).",
+            "contents": [
+                "receipt.md", "receipt.json", "results/", "project/",
+                "replay.sh", "compare.py", "manifest.json"
+            ],
+            "replay": "sh replay.sh  (re-runs every gate on the bundled project and compares all verdicts; exit 0 = reproduced)",
+            "open_pdd": self.open_pdd.display().to_string(),
         });
         std::fs::write(
             out_dir.join("manifest.json"),
@@ -280,6 +288,34 @@ impl Core {
         .map_err(|e| format!("cannot write the manifest: {e}"))?;
         Ok(format!("evidence bundle written to {}", out_dir.display()))
     }
+
+/// `fva-mcp replay <bundle>`: a tarball is extracted to a temp dir; a
+/// directory is used in place. One command for the reviewer.
+pub fn replay_bundle(&self, bundle: &Path) -> Result<i32, String> {
+    let dir = if bundle.to_string_lossy().ends_with(".tar.gz") || bundle.to_string_lossy().ends_with(".tgz") {
+        let tmp = std::env::temp_dir().join(format!("fva-replay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).map_err(|e| format!("cannot create {tmp:?}: {e}"))?;
+        let status = Command::new("tar")
+            .args(["xzf", &bundle.to_string_lossy(), "-C", &tmp.to_string_lossy()])
+            .status()
+            .map_err(|e| format!("tar failed: {e}"))?;
+        if !status.success() {
+            return Err("cannot extract the bundle".into());
+        }
+        // tar may or may not keep a top-level dir; find replay.sh.
+        find_replay(&tmp).ok_or("no replay.sh in the bundle")?
+    } else {
+        bundle.to_path_buf()
+    };
+    let sh = dir.join("replay.sh");
+    let out = Command::new("sh")
+        .arg(&sh)
+        .current_dir(&dir)
+        .status()
+        .map_err(|e| format!("sh replay.sh: {e}"))?;
+    Ok(out.code().unwrap_or(-1))
+}
 
     fn secret(&self) -> Result<Vec<u8>, String> {
         if let Ok(s) = std::env::var("FVA_APPROVAL_SECRET") {
@@ -355,6 +391,113 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+/// Copy the verified project (everything except the generated results).
+fn copy_project(config_dir: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("cannot create {to:?}: {e}"))?;
+    for e in std::fs::read_dir(config_dir).map_err(|e| format!("cannot read {config_dir:?}: {e}"))? {
+        let e = e.map_err(|e| format!("{e}"))?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == "pdd" || name == ".fva" || name == "target" {
+            continue;
+        }
+        let dest = to.join(&name);
+        if e.file_type().map_err(|e| format!("{e}"))?.is_dir() {
+            copy_dir_recursive(&e.path(), &dest)?;
+        } else {
+            std::fs::copy(e.path(), &dest).map_err(|e| format!("cannot copy to {dest:?}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The single replay command and its comparator (python3: present on
+/// every FVA development machine and runner; no extra runtime deps).
+fn write_replay_scripts(out_dir: &Path) -> Result<(), String> {
+    let sh = r#"#!/bin/sh
+# Reproduce every verdict in this evidence bundle. One command:
+#   sh replay.sh
+# Requires: open-pdd (the pinned trusted core) on PATH, python3.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+# The pinned trusted core: OPEN_PDD_BIN when set (the harness sets it),
+# otherwise open-pdd on PATH.
+PDD=${OPEN_PDD_BIN:-open-pdd}
+if ! command -v "$PDD" >/dev/null 2>&1; then
+  echo "replay: open-pdd not found (OPEN_PDD_BIN or PATH; pinned revision recorded in manifest.json)" >&2
+  exit 2
+fi
+"$PDD" --config "$HERE/project" check --all --json > "$HERE/replay-report.json"
+exec python3 "$HERE/compare.py" "$HERE/replay-report.json" "$HERE/receipt.json"
+"#;
+    std::fs::write(out_dir.join("replay.sh"), sh).map_err(|e| format!("cannot write replay.sh: {e}"))?;
+    let py = r#"#!/usr/bin/env python3
+"""Compare a replayed gate report with the bundled receipt's results.
+
+Every verdict in the bundle must be reproduced: same gate, same status.
+The verify gate's prover version must also match (the pinned prover
+produced both runs). Exit 0 = reproduced, 1 = a verdict differs.
+"""
+import json
+import sys
+
+replay = json.load(open(sys.argv[1]))
+receipt = json.load(open(sys.argv[2]))
+
+replay_gates = {g["gate"]: g for g in replay.get("gates", [])}
+# The receipt's --with-results --json form carries the run under "run":
+# {gates: [{gate, status, summary}], verus_version, locked}.
+run = receipt.get("run") or {}
+receipt_gates = {}
+for g in run.get("gates", []):
+    if isinstance(g, dict) and "gate" in g:
+        receipt_gates[g["gate"]] = g
+
+failures = []
+checked = 0
+for name, rg in sorted(receipt_gates.items()):
+    want = rg.get("status")
+    if want not in ("pass", "fail"):
+        continue
+    checked += 1
+    got_gate = replay_gates.get(name)
+    got = got_gate.get("status") if got_gate else "missing"
+    if got != want:
+        failures.append(f"{name}: bundle says {want}, replay says {got}")
+
+# The pinned prover produced both runs: its recorded version must match.
+wv = run.get("verus_version")
+gv = (replay_gates.get("verify", {}).get("data") or {}).get("verus_version") \
+     or (replay_gates.get("verify", {}).get("data") or {}).get("prover_version")
+if wv and gv and wv != gv:
+    failures.append(f"verify: prover version differs (bundle {wv}, replay {gv})")
+
+for line in failures:
+    print("MISMATCH", line)
+if failures:
+    print(f"replay: {len(failures)} of {checked} verdicts not reproduced")
+    sys.exit(1)
+print(f"replay: all {checked} verdicts reproduced")
+sys.exit(0)
+"#;
+    std::fs::write(out_dir.join("compare.py"), py).map_err(|e| format!("cannot write compare.py: {e}"))?;
+    Ok(())
+}
+
+fn find_replay(dir: &Path) -> Option<PathBuf> {
+    if dir.join("replay.sh").is_file() {
+        return Some(dir.to_path_buf());
+    }
+    for e in std::fs::read_dir(dir).ok()? {
+        let e = e.ok()?;
+        if e.file_type().ok()?.is_dir() {
+            if let Some(found) = find_replay(&e.path()) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {

@@ -122,3 +122,66 @@ fn token_flow_allows_lock_and_rejects_wrong_action() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("refused"), "{err}");
 }
+
+#[test]
+fn export_then_replay_reproduces_every_verdict() {
+    // M7 acceptance: a reviewer reproduces every verdict in an exported
+    // bundle with one command.
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, "replay-integration-secret").unwrap();
+    let ex = example("rust-generic");
+    let bundle = dir.path().join("bundle");
+
+    let token = run_fva_mcp(
+        &["issue-token", "--action", "export", "--target", bundle.to_str().unwrap()],
+        &secret,
+    );
+    run_fva_mcp(
+        &[
+            "export",
+            "--config",
+            ex.to_str().unwrap(),
+            "--token",
+            &token,
+            "--out",
+            bundle.to_str().unwrap(),
+        ],
+        &secret,
+    );
+    for f in ["manifest.json", "receipt.json", "replay.sh", "compare.py"] {
+        assert!(bundle.join(f).is_file(), "bundle is missing {f}");
+    }
+    assert!(bundle.join("project").is_dir(), "bundle has no project copy");
+
+    // One command reproduces every verdict.
+    let out = Command::new(env!("CARGO_BIN_EXE_fva-mcp"))
+        .args(["replay", bundle.to_str().unwrap()])
+        .env("OPEN_PDD_BIN", open_pdd_bin())
+        .env("FVA_SECRET_FILE", &secret)
+        .output()
+        .expect("fva-mcp replay did not run");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "replay failed: {text}");
+    assert!(text.contains("verdicts reproduced"), "{text}");
+}
+
+fn run_fva_mcp(args: &[&str], secret: &Path) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_fva-mcp"))
+        .args(args)
+        .env("OPEN_PDD_BIN", open_pdd_bin())
+        .env("FVA_SECRET_FILE", secret)
+        .output()
+        .expect("fva-mcp did not run");
+    assert!(
+        out.status.success(),
+        "fva-mcp {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}

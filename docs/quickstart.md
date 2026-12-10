@@ -1,0 +1,134 @@
+# FVA quickstart
+
+From install to your first proved obligation, on each example.
+
+FVA verifies Rust and C software with deterministic provers behind the
+open-pdd gates. The model is never trusted: a verdict appears only when a
+pinned prover produced it and the open-pdd gates passed.
+
+## 1. Install the toolchain
+
+**With Nix (recommended — pinned, reproducible):**
+
+```sh
+nix develop          # every tool at the pinned versions (flake.nix)
+```
+
+**Without Nix** (documented fallback, ADR-0004):
+
+```sh
+bash scripts/install-tools.sh    # ends with FVA_TOOLS_OK
+export PATH="${FVA_TOOLS:-/opt/fva-tools}/bin:$HOME/.cargo/bin:$PATH"
+```
+
+The pinned versions live in `toolchain/versions.env` (Verus, Kani,
+Frama-C, CBMC, Z3, cvc5, Alt-Ergo, AFL++, the open-pdd revision).
+
+## 2. Install the tools
+
+```sh
+# The trusted core at the pinned revision:
+. ./toolchain/versions.env
+git clone https://github.com/taylorelley/open-pdd /tmp/open-pdd
+git -C /tmp/open-pdd checkout "$OPEN_PDD_REV"
+cargo install --locked --path /tmp/open-pdd/crates/open-pdd
+
+# The tool layer (MCP server + CLI twin) and the harness:
+cargo build --release -p fva-mcp
+npm ci && npm run build --workspaces --if-present
+```
+
+## 3. First proved obligation — the Rust example
+
+`examples/rust-generic` is a fixed-capacity ring buffer (neutral domain)
+proved with Kani. Three requirements, four proof harnesses, four planted
+mutants:
+
+```sh
+export OPEN_PDD_BIN="$(command -v open-pdd)"
+open-pdd --config examples/rust-generic check --all
+```
+
+Expected (abridged):
+
+```
+  PASS  spec-lock     5 of 5 locked files match pdd.lock
+  PASS  trace         3 requirements: 3 proved, 0 tested, 0 assumed
+  PASS  escape-hatch  0 escape hatches, ...
+  PASS  contract      4 public core functions bound to 4 locked spec functions
+  PASS  verify        verification successful (N checks) (ring-buffer-kani)
+  PASS  test          3 passed, 0 failed
+  PASS  mutate        4 of 4 mutants caught by the specification
+Result: PASS (7 gates)
+```
+
+"Proved" here means: Kani (pinned version) accepted every proof AND every
+gate passed. If any gate fails, nothing is proved.
+
+## 4. First proved obligation — the C example
+
+The C example lives in open-pdd at the pinned revision (`c-ring-buffer`):
+Frama-C/WP proves the ACSL contracts; CBMC is the second checker.
+
+```sh
+open-pdd --config /tmp/open-pdd/examples/c-ring-buffer check --all
+```
+
+Expected: `Result: PASS (7 gates)` — verify (WP + CBMC), test (24
+requirements-based tests) and mutate (4/4 mutants caught).
+
+## 5. The harness
+
+```sh
+fva init                                   # .fva/config.json + secret
+fva prove --config examples/rust-generic   # gates + triage + repair loop
+fva status                                 # ledger state, budgets
+fva approvals                              # pending human decisions
+```
+
+The model endpoint is any OpenAI-compatible server (vLLM, Ollama,
+LiteLLM) set in `.fva/config.json`. Tests and air-gapped demos run on
+recorded model stubs (`--model-stub`); CI never needs a network model.
+Approval defaults to No: nothing lands — spec, assumption, repair or
+evidence export — without an explicit decision.
+
+## 6. Surfaces
+
+- **MCP**: `fva-mcp serve` (stdio). Tools: `fva_check`, `fva_prove`
+  (read-only); `fva_lock`, `fva_apply_repair`, `fva_export_evidence`
+  (approval token required).
+- **Workbench**: `node packages/fva-workbench/dist/server.js --root . --port 8484`
+  → Trust Map, obligation board, review queue, assumption register
+  (keyboard-first; status is icon + text, never colour alone).
+- **VS Code**: open `packages/fva-vscode` and Run Extension; gutter
+  marks, hover (status, prover, assumptions) and "Why did this fail?"
+  triage.
+- **PR check**: `fva pr-check --config <dir> --base-dir <dir>` prints the
+  one-line summary; any regression fails the build (not configurable).
+
+## 7. Reproduce any verdict
+
+```sh
+# Export an evidence bundle (needs an approval token):
+TOKEN=$(fva-mcp issue-token --action export --target <bundle-dir>)
+fva-mcp export --config examples/rust-generic --token "$TOKEN" --out <bundle-dir>
+
+# A reviewer reproduces every verdict with one command:
+fva-mcp replay <bundle-dir>
+# -> replay: all N verdicts reproduced
+```
+
+The bundle carries the project as verified, the receipt with results, and
+`replay.sh` + `compare.py`. Reproduction requires the pinned toolchain
+(`nix develop`, or `scripts/install-tools.sh` at the same pins) and the
+pinned open-pdd revision.
+
+## What a verdict does NOT mean
+
+- A legacy assessment (`fva assess`) reports **absence of runtime errors
+  within its coverage** — never functional correctness. Every row states
+  its level.
+- Timeouts and undecided goals are recorded as unknown/unverified, never
+  as proved.
+- Model output is always a proposal ("Proposed by agent") until a person
+  accepts it and a prover confirms it.

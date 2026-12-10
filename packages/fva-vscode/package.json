@@ -3,5 +3,36 @@
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
-  "description": "FVA VS Code extension: gutter status, hover, triage (M7)."
+  "description": "FVA VS Code extension: gutter status, hover (spec, prover, assumptions) and triage (design-spec.md §4.2).",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages"],
+  "activationEvents": ["workspaceContains:.fva/ledger/state.json"],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "fva.refresh", "title": "FVA: Refresh verification status" },
+      { "command": "fva.triage", "title": "FVA: Why did this fail? (triage)" }
+    ],
+    "configuration": {
+      "title": "FVA",
+      "properties": {
+        "fva.root": {
+          "type": "string",
+          "default": "",
+          "description": "Project root holding .fva/ (defaults to the workspace folder)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "lint": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
 }

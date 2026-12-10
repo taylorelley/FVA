@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FVA workbench</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header>
+  <h1>FVA workbench</h1>
+  <p class="tagline">The prover is the only judge. Everything shown comes from the ledger and the evidence — never from model memory.</p>
+  <nav aria-label="Workbench views">
+    <button id="nav-trustmap" class="nav-btn" aria-pressed="true">Trust Map</button>
+    <button id="nav-board" class="nav-btn" aria-pressed="false">Obligation board</button>
+    <button id="nav-queue" class="nav-btn" aria-pressed="false">Review queue</button>
+    <button id="nav-assumptions" class="nav-btn" aria-pressed="false">Assumption register</button>
+  </nav>
+</header>
+<main id="main" aria-live="polite">
+  <section id="view-trustmap" aria-labelledby="nav-trustmap">
+    <h2>Trust Map</h2>
+    <p class="hint">Modules sized by evidence volume; every tile carries its status in text, not colour alone.</p>
+    <div id="treemap" role="img" aria-label="Trust map treemap"></div>
+    <table id="trustmap-table" class="visually-hidden">
+      <caption>Trust map rows (accessible table)</caption>
+      <thead><tr><th scope="col">Module / entry</th><th scope="col">Status</th><th scope="col">Level</th><th scope="col">Coverage</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+  <section id="view-board" aria-labelledby="nav-board" hidden>
+    <h2>Obligation board</h2>
+    <div id="board" class="columns"></div>
+  </section>
+  <section id="view-queue" aria-labelledby="nav-queue" hidden>
+    <h2>Review queue</h2>
+    <p class="hint">Candidates sorted by impact. Falsified candidates are potential defects, never silently proved. Keyboard: j/k move, p promote, r reject, s suspicious.</p>
+    <ul id="queue" role="listbox" aria-label="Candidate invariants" tabindex="0"></ul>
+  </section>
+  <section id="view-assumptions" aria-labelledby="nav-assumptions" hidden>
+    <h2>Assumption register</h2>
+    <p class="hint">An assumption without an accepted approval is pending; proofs that depend on it cannot show as Proved.</p>
+    <table id="assumptions">
+      <thead><tr><th scope="col">Assumption</th><th scope="col">State</th><th scope="col">Accepted</th><th scope="col">Depends on</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+</main>
+<footer>
+  <p id="status-line" role="status">Loading…</p>
+</footer>
+<script src="app.js" type="module"></script>
+</body>
+</html>

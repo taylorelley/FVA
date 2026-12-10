@@ -25,7 +25,15 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
     mapping; approval tokens (HMAC, per action+target, 10-minute lifetime);
     writing tools refuse without a token.
 - **Reproducibility:** pinned toolchains (flake + versions.env), locked
-  file hashes, receipts; replay command lands with M7.
+  file hashes, receipts, and the bundle replay command (M7):
+  `fva-mcp replay <bundle>` re-runs every gate on the bundled project and
+  compares all verdicts (integration-tested: "all 5 verdicts reproduced").
+- **Non-negotiable test sweep (BUILD_BRIEF.md §6):** packages/fva/test/
+  nonnegotiables.test.ts pins approval-defaults-No, change-requests-never-
+  edit-locked-specs, licence/self-hostable posture, verdicts-only-from-
+  gates, and the absence of domain standards in the harness; open-pdd's
+  gate tests cover escape hatches and spec locks; fva-mcp's golden tests
+  cover the result schema (proved requires prover identity).
 
 - **Harness (M4, complete):** Pi-based state machine (pi-ai +
   pi-agent-core), git-backed ledger with resume, budgets (model calls +
@@ -44,11 +52,35 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
   acceptance test (generic MCP client runs gates + Kani prove, schema-
   valid results) passes.
 
+- **Legacy assessment (M6, quick depth complete):** `fva assess --depth
+  quick` runs Frama-C EVA per entry point and writes a Trust Map whose
+  rows state their LEVEL (absence-of-runtime-errors; never functional
+  correctness). Real-library demonstration: uriparser (ADR-0006, pinned
+  rev) — quick scan in CI (legacy-assess job) with a <10-minute budget;
+  locally: "no alarms (24/373 functions, level: absence-of-runtime-
+  errors)". Review queue + fuzz falsification (libFuzzer/ASAN, AFL++
+  path kept) are implemented and e2e-tested. Standard-depth Daikon is
+  blocked by CR-001 (download truncates in this sandbox) and is reported
+  unknown, never as working.
+- **Surfaces (M7, complete):** evidence export bundles carry the project
+  as verified, the receipt with results, and the one-command replay
+  (`fva-mcp replay <bundle>` reproduces every verdict; integration-
+  tested). PR check (`fva pr-check` + pr-check.yml) prints the one-line
+  summary and fails on any regression (non-configurable). VS Code
+  extension: gutter marks, hover (status/prover/assumptions), triage —
+  view models unit-tested; extension-host tests need a VS Code download
+  (staged). Web workbench: Trust Map (labelled tiles + accessible table),
+  obligation board, keyboard-first review queue, assumption register —
+  served on 127.0.0.1 only; 10 tests including the accessibility
+  scaffolding.
+
 ## Not yet (staged by milestone)
 
-- M6 legacy journey — not started (target library: ADR-0006, uriparser).
-- M7 surfaces (export replay command, VS Code, workbench) — the export
-  bundle exists but the one-command replay is M7.
+- M6 standard-depth Daikon integration (CR-001) and deep-depth
+  checkpoints beyond the review queue.
+- VS Code extension-host integration tests (require a VS Code download).
+- Nix: the flake is CI-evaluated; verdict-bearing Nix runs need a machine
+  with nix (sandbox fallback: scripts/install-tools.sh, ADR-0004).
 - Nix: the flake is CI-evaluated; verdict-bearing Nix runs need a machine
   with nix (sandbox fallback: scripts/install-tools.sh, ADR-0004).
 

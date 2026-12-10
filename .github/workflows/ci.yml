@@ -242,6 +242,13 @@ jobs:
           elapsed=$(( $(date +%s) - start ))
           echo "quick scan elapsed: ${elapsed}s"
           test "$elapsed" -lt 600
+      - name: Harness assessment tests (frama-c on PATH)
+        run: |
+          set -euo pipefail
+          eval "$(opam env --switch=frama)"
+          export PATH="$HOME/.opam/frama/bin:$PATH"
+          npm ci
+          npm test --workspace @fva/harness
       - name: Trust Map is honest (levels stated, no functional-correctness claims)
         run: |
           set -euo pipefail

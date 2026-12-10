@@ -22,6 +22,7 @@ Usage:
   fva-mcp lock --config <dir> --token <approval-token>
   fva-mcp repair --config <dir> --token <approval-token> --diff <path>
   fva-mcp export --config <dir> --token <approval-token> --out <dir>
+  fva-mcp replay <bundle-dir-or-tar.gz>
   fva-mcp issue-token --action <name> --target <target>
   fva-mcp --version | --help
 
@@ -32,6 +33,7 @@ FVA_SECRET_FILE or .fva/secret (FVA_APPROVAL_SECRET overrides).";
 
 struct Args {
     command: String,
+    positional: Option<String>,
     config: PathBuf,
     gates: Vec<String>,
     all: bool,
@@ -47,6 +49,7 @@ fn parse() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let mut a = Args {
         command: String::new(),
+        positional: None,
         config: PathBuf::from("."),
         gates: Vec::new(),
         all: false,
@@ -81,6 +84,9 @@ fn parse() -> Result<Args, String> {
             "--out" => a.out = Some(PathBuf::from(value(&mut it, "--out")?)),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
             s if a.command.is_empty() => a.command = s.to_string(),
+            s if a.positional.is_none() && a.command == "replay" => {
+                a.positional = Some(s.to_string())
+            }
             s => return Err(format!("unexpected argument {s}")),
         }
     }
@@ -183,6 +189,14 @@ fn run(core: &Core, a: &Args) -> Result<(), String> {
             let msg = core.export_evidence(&a.config, token, out)?;
             println!("{msg}");
             Ok(())
+        }
+        "replay" => {
+            let bundle = a
+                .positional
+                .clone()
+                .ok_or("replay needs the bundle path: fva-mcp replay <bundle>")?;
+            let code = core.replay_bundle(std::path::Path::new(&bundle))?;
+            std::process::exit(code);
         }
         "issue-token" => {
             let action = a
