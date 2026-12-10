@@ -74,6 +74,15 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
   served on 127.0.0.1 only; 10 tests including the accessibility
   scaffolding.
 
+- **Packaging (BUILD_BRIEF.md §4):** the Nix flake is the pinned
+  toolchain of record (CI-evaluated); `Dockerfile` builds the same pins
+  into an OCI image (Tier A default; the slow opam C stack behind
+  `--build-arg FVA_TOOLS_C=1`). `scripts/install-tools.sh` is the
+  documented non-Nix fallback.
+- Known dev-dependency note: `npm audit` reports advisories in the
+  vitest chain (dev-only, never shipped or run at verification time);
+  a later milestone bumps vitest.
+
 ## Not yet (staged by milestone)
 
 - M6 standard-depth Daikon integration (CR-001) and deep-depth
