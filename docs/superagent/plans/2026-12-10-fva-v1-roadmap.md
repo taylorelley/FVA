@@ -57,6 +57,12 @@
 
 Each milestone below gets its own detailed plan file under `docs/superagent/plans/` written before its execution (per writing-plans scope check: one plan per subsystem, each producing working testable software). The roadmap fixes order, dependencies and acceptance gates.
 
+## Status (2026-12-10)
+
+M0–M7 implemented; acceptance criteria demonstrated (docs/status.md is
+the live record). CR-001 blocks only the standard-depth Daikon download
+(reported unknown, never as working).
+
 | Milestone | Plan file | Depends on | Acceptance (from brief §5) |
 |---|---|---|---|
 | M0 Scaffold | `2026-12-10-m0-scaffold.md` | — | toolchain available via nix develop (or documented install-tools.sh fallback, ADR'd); CI passes on clean runner; monorepo layout exists |

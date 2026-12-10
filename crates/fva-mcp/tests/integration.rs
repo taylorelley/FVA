@@ -37,16 +37,15 @@ fn fva_mcp() -> Command {
 fn cli_check_runs_the_static_gates_on_rust_generic() {
     let ex = example("rust-generic");
     let out = fva_mcp()
-        .args([
-            "--config",
-            ex.to_str().unwrap(),
-            "check",
-            "--json",
-        ])
+        .args(["--config", ex.to_str().unwrap(), "check", "--json"])
         .env("OPEN_PDD_BIN", open_pdd_bin())
         .output()
         .expect("fva-mcp did not run");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let report: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("check --json must print JSON");
     assert_eq!(report["status"].as_str(), Some("pass"), "{report}");
@@ -71,7 +70,10 @@ fn writing_tools_refuse_without_a_token() {
         .expect("fva-mcp did not run");
     assert!(!out.status.success(), "lock must refuse without approval");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("refused") || err.contains("no approval secret"), "{err}");
+    assert!(
+        err.contains("refused") || err.contains("no approval secret"),
+        "{err}"
+    );
 
     let out = fva_mcp()
         .args(["export", "--config", ex.to_str().unwrap(), "--token", "x"])
@@ -100,7 +102,11 @@ fn token_flow_allows_lock_and_rejects_wrong_action() {
         .env("FVA_SECRET_FILE", dir.path().join("secret"))
         .output()
         .expect("fva-mcp did not run");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let token = String::from_utf8_lossy(&out.stdout).trim().to_string();
     assert!(token.contains('|'), "token shape: {token}");
 
@@ -134,7 +140,13 @@ fn export_then_replay_reproduces_every_verdict() {
     let bundle = dir.path().join("bundle");
 
     let token = run_fva_mcp(
-        &["issue-token", "--action", "export", "--target", bundle.to_str().unwrap()],
+        &[
+            "issue-token",
+            "--action",
+            "export",
+            "--target",
+            bundle.to_str().unwrap(),
+        ],
         &secret,
     );
     run_fva_mcp(
@@ -152,7 +164,10 @@ fn export_then_replay_reproduces_every_verdict() {
     for f in ["manifest.json", "receipt.json", "replay.sh", "compare.py"] {
         assert!(bundle.join(f).is_file(), "bundle is missing {f}");
     }
-    assert!(bundle.join("project").is_dir(), "bundle has no project copy");
+    assert!(
+        bundle.join("project").is_dir(),
+        "bundle has no project copy"
+    );
 
     // One command reproduces every verdict.
     let out = Command::new(env!("CARGO_BIN_EXE_fva-mcp"))

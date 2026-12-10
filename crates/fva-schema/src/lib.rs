@@ -75,7 +75,10 @@ mod tests {
     #[test]
     fn failed_requires_counterexample() {
         let mut v = base("failed");
-        assert!(validate(&v).is_err(), "failed without counterexample must be rejected");
+        assert!(
+            validate(&v).is_err(),
+            "failed without counterexample must be rejected"
+        );
         v["counterexample"] = json!({"input": "count = 9 after write to a full buffer"});
         assert!(validate(&v).is_ok());
     }

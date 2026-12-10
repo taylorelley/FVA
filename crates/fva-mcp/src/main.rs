@@ -132,7 +132,10 @@ fn run(core: &Core, a: &Args) -> Result<(), String> {
         "check" => {
             let report = core.check(&a.config, &a.gates, a.all)?;
             if a.json {
-                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).unwrap_or_default()
+                );
             } else {
                 print_text_check(&report);
             }
@@ -161,14 +164,19 @@ fn run(core: &Core, a: &Args) -> Result<(), String> {
             Ok(())
         }
         "lock" => {
-            let token = a.token.as_deref().ok_or("lock needs --token (approval from the harness)")?;
+            let token = a
+                .token
+                .as_deref()
+                .ok_or("lock needs --token (approval from the harness)")?;
             let msg = core.lock(&a.config, token)?;
             println!("{msg}");
             Ok(())
         }
         "repair" => {
-            let token =
-                a.token.as_deref().ok_or("repair needs --token (approval from the harness)")?;
+            let token = a
+                .token
+                .as_deref()
+                .ok_or("repair needs --token (approval from the harness)")?;
             let diff_path = a
                 .diff
                 .as_ref()
@@ -180,12 +188,11 @@ fn run(core: &Core, a: &Args) -> Result<(), String> {
             Ok(())
         }
         "export" => {
-            let token =
-                a.token.as_deref().ok_or("export needs --token (assurance-lead approval)")?;
-            let out = a
-                .out
-                .as_ref()
-                .ok_or("export needs --out <directory>")?;
+            let token = a
+                .token
+                .as_deref()
+                .ok_or("export needs --token (assurance-lead approval)")?;
+            let out = a.out.as_ref().ok_or("export needs --out <directory>")?;
             let msg = core.export_evidence(&a.config, token, out)?;
             println!("{msg}");
             Ok(())
@@ -199,14 +206,8 @@ fn run(core: &Core, a: &Args) -> Result<(), String> {
             std::process::exit(code);
         }
         "issue-token" => {
-            let action = a
-                .action
-                .as_deref()
-                .ok_or("issue-token needs --action")?;
-            let target = a
-                .target
-                .as_deref()
-                .ok_or("issue-token needs --target")?;
+            let action = a.action.as_deref().ok_or("issue-token needs --action")?;
+            let target = a.target.as_deref().ok_or("issue-token needs --target")?;
             println!("{}", core.issue_token(action, target)?);
             Ok(())
         }

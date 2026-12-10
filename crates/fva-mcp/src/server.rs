@@ -7,9 +7,9 @@
 use crate::core::Core;
 // The schemars crate rmcp itself uses, so the derive macros and rmcp agree
 // on versions.
-use rmcp::schemars;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::{tool_router, tool, ErrorData, Json};
+use rmcp::schemars;
+use rmcp::{tool, tool_router, ErrorData, Json};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -120,7 +120,8 @@ impl FvaMcpServer {
             .core
             .prove(&PathBuf::from(config_dir))
             .map_err(|e| ErrorData::invalid_params(e, None))?;
-        let value = serde_json::to_value(&result).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let value = serde_json::to_value(&result)
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         Ok(Json(ProveOutput { result: value }))
     }
 

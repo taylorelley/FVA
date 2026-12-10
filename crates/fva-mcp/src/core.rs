@@ -39,7 +39,10 @@ impl Core {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(".fva/secret"))
         });
-        Ok(Self { open_pdd, secret_path })
+        Ok(Self {
+            open_pdd,
+            secret_path,
+        })
     }
 
     fn run_open_pdd(&self, args: &[&str], cwd: &Path) -> Result<std::process::Output, String> {
@@ -47,21 +50,11 @@ impl Core {
             .args(args)
             .current_dir(cwd)
             .output()
-            .map_err(|e| {
-                format!(
-                    "could not run open-pdd at {}: {e}",
-                    self.open_pdd.display()
-                )
-            })
+            .map_err(|e| format!("could not run open-pdd at {}: {e}", self.open_pdd.display()))
     }
 
     /// `open-pdd check --json` (plus any gate selection), parsed.
-    pub fn check(
-        &self,
-        config_dir: &Path,
-        gates: &[String],
-        all: bool,
-    ) -> Result<Value, String> {
+    pub fn check(&self, config_dir: &Path, gates: &[String], all: bool) -> Result<Value, String> {
         let mut args = vec![
             "--config".to_string(),
             config_dir.display().to_string(),
@@ -179,11 +172,7 @@ impl Core {
     pub fn lock(&self, config_dir: &Path, token: &str) -> Result<String, String> {
         self.require_approval(token, "lock", &config_dir.display().to_string())?;
         let out = self.run_open_pdd(
-            &[
-                "--config",
-                &config_dir.display().to_string(),
-                "lock",
-            ],
+            &["--config", &config_dir.display().to_string(), "lock"],
             &std::env::current_dir().unwrap_or_default(),
         )?;
         if out.status.success() {
@@ -219,7 +208,9 @@ impl Core {
             .ok_or("git apply stdin unavailable")?
             .write_all(diff.as_bytes())
             .map_err(|e| format!("could not write the diff: {e}"))?;
-        let out = child.wait_with_output().map_err(|e| format!("git apply: {e}"))?;
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("git apply: {e}"))?;
         if out.status.success() {
             Ok("repair applied (uncommitted)".into())
         } else {
@@ -289,33 +280,40 @@ impl Core {
         Ok(format!("evidence bundle written to {}", out_dir.display()))
     }
 
-/// `fva-mcp replay <bundle>`: a tarball is extracted to a temp dir; a
-/// directory is used in place. One command for the reviewer.
-pub fn replay_bundle(&self, bundle: &Path) -> Result<i32, String> {
-    let dir = if bundle.to_string_lossy().ends_with(".tar.gz") || bundle.to_string_lossy().ends_with(".tgz") {
-        let tmp = std::env::temp_dir().join(format!("fva-replay-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).map_err(|e| format!("cannot create {tmp:?}: {e}"))?;
-        let status = Command::new("tar")
-            .args(["xzf", &bundle.to_string_lossy(), "-C", &tmp.to_string_lossy()])
+    /// `fva-mcp replay <bundle>`: a tarball is extracted to a temp dir; a
+    /// directory is used in place. One command for the reviewer.
+    pub fn replay_bundle(&self, bundle: &Path) -> Result<i32, String> {
+        let dir = if bundle.to_string_lossy().ends_with(".tar.gz")
+            || bundle.to_string_lossy().ends_with(".tgz")
+        {
+            let tmp = std::env::temp_dir().join(format!("fva-replay-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&tmp);
+            std::fs::create_dir_all(&tmp).map_err(|e| format!("cannot create {tmp:?}: {e}"))?;
+            let status = Command::new("tar")
+                .args([
+                    "xzf",
+                    &bundle.to_string_lossy(),
+                    "-C",
+                    &tmp.to_string_lossy(),
+                ])
+                .status()
+                .map_err(|e| format!("tar failed: {e}"))?;
+            if !status.success() {
+                return Err("cannot extract the bundle".into());
+            }
+            // tar may or may not keep a top-level dir; find replay.sh.
+            find_replay(&tmp).ok_or("no replay.sh in the bundle")?
+        } else {
+            bundle.to_path_buf()
+        };
+        let sh = dir.join("replay.sh");
+        let out = Command::new("sh")
+            .arg(&sh)
+            .current_dir(&dir)
             .status()
-            .map_err(|e| format!("tar failed: {e}"))?;
-        if !status.success() {
-            return Err("cannot extract the bundle".into());
-        }
-        // tar may or may not keep a top-level dir; find replay.sh.
-        find_replay(&tmp).ok_or("no replay.sh in the bundle")?
-    } else {
-        bundle.to_path_buf()
-    };
-    let sh = dir.join("replay.sh");
-    let out = Command::new("sh")
-        .arg(&sh)
-        .current_dir(&dir)
-        .status()
-        .map_err(|e| format!("sh replay.sh: {e}"))?;
-    Ok(out.code().unwrap_or(-1))
-}
+            .map_err(|e| format!("sh replay.sh: {e}"))?;
+        Ok(out.code().unwrap_or(-1))
+    }
 
     fn secret(&self) -> Result<Vec<u8>, String> {
         if let Ok(s) = std::env::var("FVA_APPROVAL_SECRET") {
@@ -374,8 +372,7 @@ pub fn replay_bundle(&self, bundle: &Path) -> Result<i32, String> {
 
 fn hmac_hex(secret: &[u8], message: &str) -> String {
     use hmac::Mac;
-    let mut mac =
-        <hmac::Hmac<Sha256> as digest::KeyInit>::new_from_slice(secret)
+    let mut mac = <hmac::Hmac<Sha256> as digest::KeyInit>::new_from_slice(secret)
         .expect("HMAC accepts any key length");
     mac.update(message.as_bytes());
     let out = mac.finalize().into_bytes();
@@ -396,7 +393,9 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// Copy the verified project (everything except the generated results).
 fn copy_project(config_dir: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("cannot create {to:?}: {e}"))?;
-    for e in std::fs::read_dir(config_dir).map_err(|e| format!("cannot read {config_dir:?}: {e}"))? {
+    for e in
+        std::fs::read_dir(config_dir).map_err(|e| format!("cannot read {config_dir:?}: {e}"))?
+    {
         let e = e.map_err(|e| format!("{e}"))?;
         let name = e.file_name().to_string_lossy().into_owned();
         if name == "pdd" || name == ".fva" || name == "target" {
@@ -431,7 +430,8 @@ fi
 "$PDD" --config "$HERE/project" check --all --json > "$HERE/replay-report.json"
 exec python3 "$HERE/compare.py" "$HERE/replay-report.json" "$HERE/receipt.json"
 "#;
-    std::fs::write(out_dir.join("replay.sh"), sh).map_err(|e| format!("cannot write replay.sh: {e}"))?;
+    std::fs::write(out_dir.join("replay.sh"), sh)
+        .map_err(|e| format!("cannot write replay.sh: {e}"))?;
     let py = r#"#!/usr/bin/env python3
 """Compare a replayed gate report with the bundled receipt's results.
 
@@ -481,7 +481,8 @@ if failures:
 print(f"replay: all {checked} verdicts reproduced")
 sys.exit(0)
 "#;
-    std::fs::write(out_dir.join("compare.py"), py).map_err(|e| format!("cannot write compare.py: {e}"))?;
+    std::fs::write(out_dir.join("compare.py"), py)
+        .map_err(|e| format!("cannot write compare.py: {e}"))?;
     Ok(())
 }
 
@@ -587,6 +588,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core_with_secret(dir.path());
         assert!(core.require_approval("nonsense", "lock", "t").is_err());
-        assert!(core.require_approval("aaaa|not-a-number", "lock", "t").is_err());
+        assert!(core
+            .require_approval("aaaa|not-a-number", "lock", "t")
+            .is_err());
     }
 }
