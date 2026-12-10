@@ -152,6 +152,17 @@ jobs:
         run: |
           export PATH="${FVA_TOOLS:-/opt/fva-tools}/bin:$HOME/.cargo/bin:$PATH"
           cargo test -p fva-mcp --features integration-provers
+      - name: M4 harness e2e (broken example, recorded model, real Kani)
+        run: |
+          set -euo pipefail
+          export PATH="${FVA_TOOLS:-/opt/fva-tools}/bin:$HOME/.cargo/bin:$PATH"
+          cargo build --release -p fva-mcp
+          npm ci
+          npm run build --workspace @fva/harness
+          FVA_MCP_BIN="$PWD/target/release/fva-mcp" \
+          OPEN_PDD_BIN="$HOME/.cargo/bin/open-pdd" \
+          RUSTUP_TOOLCHAIN=nightly-2026-08-21 \
+          npm test --workspace @fva/harness
 
   mcp:
     name: fva-mcp (unit + integration against the pinned open-pdd)
