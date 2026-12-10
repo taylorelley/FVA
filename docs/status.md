@@ -52,6 +52,12 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
   acceptance test (generic MCP client runs gates + Kani prove, schema-
   valid results) passes.
 
+- **Daikon (M6 standard depth, integrated):** the pinned distribution
+  (5.9.2, hash-verified) + the Kvasir C front end; `fva assess --depth
+  standard --driver <file>` traces the driver and queues Daikon's
+  invariants as candidates (e2e-verified with real inferred invariants).
+  Library targets without drivers fall back to EVA-observed candidates,
+  honestly reported (CR-001, resolved in part).
 - **Legacy assessment (M6, quick depth complete):** `fva assess --depth
   quick` runs Frama-C EVA per entry point and writes a Trust Map whose
   rows state their LEVEL (absence-of-runtime-errors; never functional
