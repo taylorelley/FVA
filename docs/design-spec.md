@@ -100,7 +100,7 @@ One action, "Export evidence", produces a bundle containing the obligation ledge
 
 ### 4.4 CI and PR checks
 
-Runs incrementally on changed obligations only. Fails the build on a regression of a previously proved obligation. Never fails on "unknown" unless configured to.
+Runs incrementally on changed obligations only. Fails the build on any regression: an obligation that was Proved on the base branch and is now anything other than Proved (Failed, Unknown, Timed out or Not attempted). This rule is not configurable. A *new* obligation that ends Unknown or Timed out does not fail the build unless configured to.
 
 ### 4.5 Agent chat (secondary)
 
@@ -109,7 +109,7 @@ A chat panel for questions like "Why is `parse_packet` only partially verified?"
 ## 5. Key interaction patterns
 
 - **Verdict vocabulary** is fixed and identical everywhere: Proved, Failed (with counterexample), Unknown, Timed out, Not attempted, Assumed. Each has one colour and icon.
-- **Proposal labelling**: anything model-generated carries a "Proposed by agent" badge until a human accepts it or a prover confirms it.
+- **Proposal labelling**: anything model-generated carries a "Proposed by agent" badge until a person accepts it. A prover confirming it is shown separately and never removes the badge.
 - **Two-speed feedback**: quick checks finish in seconds and appear first; deep proofs fill in later without moving the layout.
 - **Explain on demand**: every formal spec has a plain-English read-back, and every verdict has a "Show evidence" link.
 - **Undo and history**: every spec change, assumption and approval is versioned in git; any decision can be reverted with its consequences previewed.
