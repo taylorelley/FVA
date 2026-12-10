@@ -30,6 +30,7 @@ import {
   candidatesFromEva,
 } from "../src/assess.js";
 import { readCandidates, decideCandidate, markFalsified } from "../src/review.js";
+import { runFuzz } from "../src/fuzz.js";
 
 const HAS_FRAMAC = spawnSync("frama-c", ["--version"], { encoding: "utf-8" }).status === 0;
 
@@ -62,6 +63,37 @@ int sum_array(const int *a, size_t n)
 #include <stddef.h>
 int sum_array(const int *a, size_t n);
 #endif
+`,
+  );
+  // A second, fuzzable bug for the falsification scenario: copy_str
+  // writes one byte past dst (the loop runs i <= n).
+  writeFileSync(
+    join(dir, "src", "strcopy.c"),
+    `#include <stddef.h>
+void copy_str(char *dst, const char *src, size_t n)
+{
+  for (size_t i = 0; i <= n; i++) {
+    dst[i] = src[i];
+  }
+}
+`,
+  );
+  writeFileSync(
+    join(dir, "fuzz_driver.c"),
+    `#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+void copy_str(char *dst, const char *src, size_t n);
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+  if (size == 0) return 0;
+  size_t n = data[0] % 64;
+  char dst[32] = {0};
+  char src[32] = {0};
+  size_t cp = size - 1 < 31 ? size - 1 : 31;
+  memcpy(src, data + 1, cp);
+  copy_str(dst, src, n);
+  return 0;
+}
 `,
   );
 }
@@ -104,10 +136,10 @@ describe.skipIf(!HAS_FRAMAC)("assessment pipeline (small target, real EVA)", () 
         },
         "sum_array",
       );
-      // EVA ran on the buggy target: the off-by-one loop reads past the
-      // end; EVA either alarms or reports unknowns — either way the row
-      // must NOT claim functional correctness.
-      expect(s.failed || s.timedOut || true).toBe(true);
+      // EVA must actually have run on the target (a failed or timed-out
+      // run would be recorded as unverified, and this test would fail).
+      expect(s.failed, s.raw.slice(0, 200)).toBe(false);
+      expect(s.timedOut).toBe(false);
       const map = trustMapFromEva(target, "quick", [s]);
       writeAssessArtifacts(root, [s], map);
       const row = map.rows[0];
@@ -133,7 +165,80 @@ describe.skipIf(!HAS_FRAMAC)("assessment pipeline (small target, real EVA)", () 
     },
     300_000,
   );
+
+  it("fuzzing falsifies the candidate before review", () => {
+    const target = join(root, "fuzz-target");
+    mkdirSync(target, { recursive: true });
+    smallTargetFuzzOnly(target);
+    const outDir = join(target, "fuzz-out");
+    const res = runFuzz({
+      targetDir: target,
+      driver: "fuzz_driver.c",
+      sources: ["src/strcopy.c"],
+      cflags: ["-Isrc"],
+      outDir,
+      maxSeconds: 30,
+    });
+    expect(res.ran, res.evidence).toBe(true);
+    expect(res.crash, res.evidence).toBe(true);
+    expect(res.artifact).toBeTruthy();
+    // The falsification feeds the review queue: the candidate is marked
+    // falsified with the artefact as evidence, and stays un-proved.
+    const rootDir = join(root, "queue-root");
+    mkdirSync(join(rootDir, ".fva", "assess"), { recursive: true });
+    writeFileSync(
+      join(rootDir, ".fva", "assess", "candidates.json"),
+      JSON.stringify([
+        {
+          id: "CAND-001",
+          origin: "eva",
+          statement: "copy_str never writes past dst[n-1]",
+          evidence: ".fva/assess/eva-sum_array.txt",
+          falsified: false,
+        },
+      ]),
+    );
+    markFalsified(rootDir, ["CAND-001"], res.evidence);
+    const after = readCandidates(rootDir);
+    expect(after[0].falsified).toBe(true);
+    expect(after[0].falsificationEvidence).toContain("crash-");
+    expect(after[0].decision).toBeUndefined(); // never silently proved
+  }, 300_000);
 });
+
+/** The fuzz-only fixture (strcopy bug + driver), no EVA target files. */
+function smallTargetFuzzOnly(dir: string): void {
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(
+    join(dir, "src", "strcopy.c"),
+    `#include <stddef.h>
+void copy_str(char *dst, const char *src, size_t n)
+{
+  for (size_t i = 0; i <= n; i++) {
+    dst[i] = src[i];
+  }
+}
+`,
+  );
+  writeFileSync(
+    join(dir, "fuzz_driver.c"),
+    `#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+void copy_str(char *dst, const char *src, size_t n);
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+  if (size == 0) return 0;
+  size_t n = data[0] % 64;
+  char dst[32] = {0};
+  char src[32] = {0};
+  size_t cp = size - 1 < 31 ? size - 1 : 31;
+  memcpy(src, data + 1, cp);
+  copy_str(dst, src, n);
+  return 0;
+}
+`,
+  );
+}
 
 if (!HAS_FRAMAC) {
   console.warn(

@@ -69,4 +69,7 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
 
 ## Open change requests
 
-(none yet — see docs/change-requests/)
+- CR-001: the Daikon distribution download truncates in this sandbox;
+  the standard-depth Daikon integration is *unknown/blocked* (never
+  reported as working). EVA candidates feed the review queue meanwhile.
+  See docs/change-requests/CR-001-daikon-distribution-download.md.
