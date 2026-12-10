@@ -7,7 +7,11 @@
 use fva_schema::SCHEMA_VERSION;
 
 fn main() {
-    println!("fva-mcp {} (schema {})", env!("CARGO_PKG_VERSION"), SCHEMA_VERSION);
+    println!(
+        "fva-mcp {} (schema {})",
+        env!("CARGO_PKG_VERSION"),
+        SCHEMA_VERSION
+    );
 }
 
 #[cfg(test)]
