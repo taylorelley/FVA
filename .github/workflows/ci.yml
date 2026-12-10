@@ -73,7 +73,7 @@ jobs:
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v16
       - name: Flake evaluation (nix flake check --no-build)
-        run: nix flake check --no-build
+        run: nix flake check --no-build --show-trace
       - name: devShell builds (nix develop -c true)
         run: nix develop --command true
 

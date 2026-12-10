@@ -34,8 +34,13 @@
       # Plain KEY=VALUE lines; comments and blank lines are dropped.
       # Values are taken verbatim (versions, hex/SRI hashes, toolchain
       # specs). Keys must match ^[A-Za-z_][A-Za-z0-9_]*=.
+      # builtins.match anchors the WHOLE string, so the filter pattern
+      # needs the =.*$ tail: a line is kept iff it is KEY=VALUE.
+      # builtins.split also yields the separator itself as an empty list,
+      # so non-string elements are dropped before matching.
       envLines =
-        builtins.filter (line: builtins.match "^([A-Za-z_][A-Za-z0-9_]*)=" line != null)
+        builtins.filter
+        (line: builtins.isString line && builtins.match "^([A-Za-z_][A-Za-z0-9_]*)=.*$" line != null)
         (builtins.split "\n" (builtins.readFile ./toolchain/versions.env));
       envPair = line:
         let m = builtins.match "^([A-Za-z_][A-Za-z0-9_]*)=(.*)$" line;
