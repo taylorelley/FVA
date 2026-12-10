@@ -1,0 +1,9 @@
+[package]
+name = "fva-schema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared FVA result schema types, generated from schema/result.schema.json (M3)."
+
+[lints]
+workspace = true

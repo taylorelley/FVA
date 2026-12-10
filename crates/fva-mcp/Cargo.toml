@@ -1,0 +1,12 @@
+[package]
+name = "fva-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "FVA tool layer: one MCP server with a CLI twin, wrapping open-pdd and every prover behind the shared result schema."
+
+[lints]
+workspace = true
+
+[dependencies]
+fva-schema = { path = "../fva-schema" }

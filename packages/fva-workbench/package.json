@@ -1,0 +1,7 @@
+{
+  "name": "@fva/workbench",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "FVA web workbench: Trust Map, obligation board, review queue, assumption register (M7)."
+}

@@ -1,0 +1,7 @@
+{
+  "name": "@fva/vscode",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "FVA VS Code extension: gutter status, hover, triage (M7)."
+}
