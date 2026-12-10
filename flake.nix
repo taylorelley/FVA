@@ -73,7 +73,8 @@
             version = verusRelease;
             src = pkgs.fetchzip {
               url = "https://github.com/verus-lang/verus/releases/download/release/${verusRelease}/verus-${verusRelease}-x86-linux.zip";
-              sha256 = verusSha256;
+              # SRI form; `hash` is fetchurl's documented SRI attribute.
+              hash = verusSha256;
             };
             # fetchzip already unpacked the zip; $src is the store dir
             # holding verus-x86-linux/. Reference it directly so nothing
@@ -108,7 +109,7 @@
             version = kaniRelease;
             src = pkgs.fetchurl {
               url = "https://github.com/model-checking/kani/releases/download/kani-${kaniRelease}/kani-${kaniRelease}-x86_64-unknown-linux-gnu.tar.gz";
-              sha256 = kaniSha256;
+              hash = kaniSha256;
             };
             sourceRoot = "kani-${kaniRelease}";
             buildPhase = "true";
