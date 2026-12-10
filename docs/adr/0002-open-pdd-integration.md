@@ -29,12 +29,14 @@ copies.
 
 (append-only; newest first)
 
-- `3dfc81c2578fe4f3df46cb24e0abcc07b1139927` — open-pdd PRs #8-#11:
+- `5794117dfa843405d673e514e4e04f1d870615a8` — open-pdd PRs #8-#13: everything above plus the library target
+  (#12, for pinned-rev embedding) and the Kani summary label fix (#13).
+- superseded: `3dfc81c` (PRs #8-#11).
   `[backend]` config + generic/do-278a profiles (#8), Backend trait with
   Verus moved behind it (#9), Kani backend with the generic ring-buffer
   example proved end to end in CI (#10), C backends (Frama-C/WP + CBMC)
   with the c-ring-buffer example proved in CI (#11).
-- (in flight) open-pdd PR #12: library target for pinned-rev embedding.
+
 
 ## Consequences
 

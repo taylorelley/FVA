@@ -12,6 +12,7 @@ import { CliGate, LedgerGate } from "./gates.js";
 import { Ledger } from "./ledger.js";
 import { setupModel, setupFauxModel } from "./model.js";
 import { proveProject } from "./loop.js";
+import { prCheckMain } from "./prcheck.js";
 
 const USAGE = `fva: the Formal Verification Agent harness
 
@@ -21,6 +22,7 @@ Usage:
   fva status [--root <dir>] [--json]
   fva approve <id> --yes|--no [--root <dir>]
   fva approvals [--root <dir>] [--json]
+  fva pr-check --config <dir> --base-dir <dir> [--json]
   fva --version | --help
 
 --model-stub replays a recorded model (JSON list of assistant messages);
@@ -155,6 +157,15 @@ async function main(): Promise<void> {
         }
         if (!ledger.approvals.length) console.log("(no approval requests)");
       }
+      return;
+    }
+    case "pr-check": {
+      const configDir = typeof flags.config === "string" ? flags.config : root;
+      const baseDir = typeof flags["base-dir"] === "string" ? flags["base-dir"] : null;
+      if (!baseDir) throw new Error("pr-check needs --base-dir <dir> (the base branch's tree)");
+      const config = loadConfig(root);
+      const code = prCheckMain(config, baseDir, configDir);
+      process.exit(code);
       return;
     }
     default:

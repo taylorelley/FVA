@@ -27,10 +27,26 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
 - **Reproducibility:** pinned toolchains (flake + versions.env), locked
   file hashes, receipts; replay command lands with M7.
 
+- **Harness (M4, complete):** Pi-based state machine (pi-ai +
+  pi-agent-core), git-backed ledger with resume, budgets (model calls +
+  time), human gates defaulting to No, change requests, `fva` CLI
+  (init/prove/status/approve/approvals/pr-check). E2E with a recorded
+  model stub and real Kani: broken example → counterexample → triage →
+  refused repair lands nothing → approved repair lands → re-proved;
+  kill/restart resumes from the ledger. CI runs it (generic-example job).
+- **Greenfield journey (M5, complete):** Markdown requirement → proposed
+  spec → approved → locked → generated code → proved, e2e-tested with a
+  recorded model and real Kani; `fva pr-check` prints the one-line
+  summary and fails the build on any regression (non-configurable rule,
+  design-spec §4.4); PR-check GitHub workflow included.
+- **Tool layer (M3, complete):** result schema generated in both
+  languages; fva-mcp MCP server + CLI twin; approval tokens; the M3
+  acceptance test (generic MCP client runs gates + Kani prove, schema-
+  valid results) passes.
+
 ## Not yet (staged by milestone)
 
-- M4 harness (Pi state machine, ledger, budgets) — not started.
-- M5/M6 journeys — not started.
+- M6 legacy journey — not started (target library: ADR-0006, uriparser).
 - M7 surfaces (export replay command, VS Code, workbench) — the export
   bundle exists but the one-command replay is M7.
 - Nix: the flake is CI-evaluated; verdict-bearing Nix runs need a machine
