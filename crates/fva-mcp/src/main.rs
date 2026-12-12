@@ -70,7 +70,11 @@ fn parse() -> Result<Args, String> {
                 return Err(String::new());
             }
             "-V" | "--version" => {
-                println!("fva-mcp {}", env!("CARGO_PKG_VERSION"));
+                println!(
+                    "fva-mcp {} (toolchain {})",
+                    env!("CARGO_PKG_VERSION"),
+                    core::toolchain_revision()
+                );
                 return Err(String::new());
             }
             "--config" | "-c" => a.config = PathBuf::from(value(&mut it, "--config")?),

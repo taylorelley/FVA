@@ -16,6 +16,31 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// The toolchain of record this binary was built against (issue #4):
+/// toolchain/versions.env, embedded at compile time.
+pub const TOOLCHAIN_PINS: &str = include_str!("../../../toolchain/versions.env");
+
+/// `sha256:<hex>` of the embedded pins. Bundles, diff runs and other
+/// records name it so a verdict can be traced to one toolchain revision.
+pub fn toolchain_revision() -> String {
+    format!("sha256:{}", sha256_hex(TOOLCHAIN_PINS.as_bytes()))
+}
+
+/// Hex SHA-256 of some bytes.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let d = Sha256::digest(bytes);
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// One pin from the embedded versions.env, when present.
+pub fn pinned(key: &str) -> Option<String> {
+    TOOLCHAIN_PINS.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k == key).then(|| v.to_string())
+    })
+}
+
 /// How long an approval token stays valid, seconds.
 pub const TOKEN_LIFETIME_SECS: u64 = 600;
 
@@ -271,6 +296,8 @@ impl Core {
             ],
             "replay": "sh replay.sh  (re-runs every gate on the bundled project and compares all verdicts; exit 0 = reproduced)",
             "open_pdd": self.open_pdd.display().to_string(),
+            "open_pdd_rev": pinned("OPEN_PDD_REV"),
+            "toolchain_revision": toolchain_revision(),
         });
         std::fs::write(
             out_dir.join("manifest.json"),
@@ -526,6 +553,14 @@ mod tests {
             open_pdd: PathBuf::from("open-pdd"),
             secret_path,
         }
+    }
+
+    #[test]
+    fn toolchain_revision_names_the_embedded_pins() {
+        let rev = toolchain_revision();
+        assert!(rev.starts_with("sha256:") && rev.len() == 7 + 64, "{rev}");
+        assert!(pinned("KANI_RELEASE").is_some_and(|v| !v.is_empty()));
+        assert!(pinned("NO_SUCH_PIN").is_none());
     }
 
     #[test]

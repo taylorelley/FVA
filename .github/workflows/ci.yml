@@ -70,6 +70,24 @@ jobs:
       - name: Receipt is up to date - FVA generic example
         run: open-pdd --config examples/rust-generic receipt --check
 
+  pins:
+    name: One toolchain of record (pin drift vs open-pdd and the toolkit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests for the drift check
+        run: python3 -m unittest discover scripts/tests
+      - name: Clone open-pdd and the toolkit at their pinned revs
+        run: |
+          set -euo pipefail
+          . ./toolchain/versions.env
+          git clone -q https://github.com/taylorelley/open-pdd.git /tmp/open-pdd
+          git -C /tmp/open-pdd checkout -q "$OPEN_PDD_REV"
+          git clone -q https://github.com/taylorelley/safety-analysis-toolkit.git /tmp/sat
+          git -C /tmp/sat checkout -q "$SAT_REV"
+      - name: Fail on undeclared pin drift
+        run: python3 scripts/check-pins.py --open-pdd /tmp/open-pdd --toolkit /tmp/sat
+
   nix-flake:
     runs-on: ubuntu-24.04
     steps:

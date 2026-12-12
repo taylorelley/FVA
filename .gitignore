@@ -10,3 +10,4 @@ pdd/results/
 replay-report.json
 # Staged build-context CA bundle (scripts/build-image.sh); never committed.
 certs/
+__pycache__/

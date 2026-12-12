@@ -9,7 +9,7 @@
 # (docs/adr/0004-nix-flake.md). Verdict-bearing runs in a Nix-capable
 # environment MUST use this flake.
 {
-  description = "FVA (Formal Verification Agent) toolchain: Verus, Kani, Frama-C, CBMC, Z3, cvc5, Alt-Ergo";
+  description = "FVA (Formal Verification Agent) toolchain: Verus, Kani, Frama-C, CBMC, ESBMC, LLVM, Z3, cvc5, Alt-Ergo, coverage and mutation tools";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
@@ -184,6 +184,27 @@
             };
           };
 
+          # Tools the toolkit, coverage and mutation gates use (issue #4).
+          # Taken from nixpkgs when the attribute exists; a missing one is
+          # reported by the shellHook, never silently replaced. Versions
+          # nixpkgs provides are compared with toolchain/versions.env at
+          # shell start, so a drift is visible to whoever runs a gate.
+          optionalPkg = name: path:
+            let v = pkgs.lib.attrByPath path null pkgs;
+            in { inherit name; pkg = v; };
+          extraCandidates = [
+            (optionalPkg "esbmc" [ "esbmc" ])
+            (optionalPkg "llvm" [ "llvmPackages_19" "llvm" ])
+            (optionalPkg "clang-tools" [ "llvmPackages_19" "clang-tools" ])
+            (optionalPkg "cargo-llvm-cov" [ "cargo-llvm-cov" ])
+            (optionalPkg "cargo-mutants" [ "cargo-mutants" ])
+          ];
+          extraTools = map (c: c.pkg) (builtins.filter (c: c.pkg != null) extraCandidates);
+          missingTools = map (c: c.name) (builtins.filter (c: c.pkg == null) extraCandidates);
+          pinReport = builtins.concatStringsSep "\n" (map
+            (c: "  ${c.name}: nixpkgs ${c.pkg.version or "?"}")
+            (builtins.filter (c: c.pkg != null) extraCandidates));
+
           devShell = pkgs.mkShell {
             packages = [
               rustWorkspace
@@ -199,7 +220,8 @@
               pkgs.gcc
               pkgs.clang
               pkgs.git
-            ] ++ pkgs.lib.optionals (system == "x86_64-linux") [ verus kani ];
+            ] ++ pkgs.lib.optionals (system == "x86_64-linux") [ verus kani ]
+              ++ extraTools;
             shellHook = ''
               export VERUS_HOME="${verus}/verus"
               export KANI_HOME="${kani}/kani"
@@ -207,6 +229,9 @@
               echo "frama-c/cbmc/z3/cvc5/alt-ergo/afl++ from nixos-25.11."
               echo "Verus wants Rust ${verusRustVersion}; Kani wants nightly ${kaniNightlyDate}."
               echo "rustc/cargo on PATH come from rust-bin (workspace ${env.RUST_WORKSPACE_VERSION})."
+              echo "toolkit/coverage tools (pins: esbmc ${env.ESBMC_VERSION}, llvm ${env.LLVM_VERSION}, cargo-llvm-cov ${env.CARGO_LLVM_COV_VERSION}, cargo-mutants ${env.CARGO_MUTANTS_VERSION}):"
+              printf '%b\n' "${pinReport}"
+              ${pkgs.lib.optionalString (missingTools != [ ]) ''echo "NOT in this nixpkgs (install via scripts/install-tools.sh): ${builtins.concatStringsSep ", " missingTools}"''}
             '';
           };
         in
