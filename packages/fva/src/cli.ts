@@ -25,6 +25,7 @@ import {
 import { locateDaikon, runDaikonC, cFrontendStatus } from "./daikon.js";
 import { readCandidates, writeCandidates, decideCandidate } from "./review.js";
 import { runDiff, queueDivergences, triageDivergence } from "./diff.js";
+import { emitIntentDrafts } from "./intent.js";
 
 const USAGE = `fva: the Formal Verification Agent harness
 
@@ -36,9 +37,11 @@ Usage:
   fva approvals [--root <dir>] [--json]
   fva pr-check --config <dir> --base-dir <dir> [--json]
   fva assess --target <dir> --depth quick|standard|deep [--entry <fn>]...
-             [--include <args>] [--root <dir>] [--json]
+             [--include <args>] [--emit-intent <dir>] [--diff-run <file>]...
+             [--root <dir>] [--json]
+  fva emit-intent --out <dir> [--diff-run <file>]... [--root <dir>]
   fva review [--root <dir>] [--json]
-  fva review <CAND-ID> --promote|--reject|--suspicious [--root <dir>]
+  fva review <CAND-ID> --promote|--reject|--suspicious [--reason <text>] [--root <dir>]
   fva review <DIV-ID> --port-bug|--keep-legacy|--fix-legacy [--note <text>]
   fva diff --diff <dir> [--root <dir>] [--json]
   fva --version | --help
@@ -255,12 +258,24 @@ async function main(): Promise<void> {
           }
         }
       }
+      if (typeof flags["emit-intent"] === "string") {
+        const written = emitIntentDrafts(root, flags["emit-intent"], { diffRuns: readDiffRuns() });
+        map.notes.push(`draft intent files (candidates only, nothing locked): ${written.length} written under ${flags["emit-intent"]}`);
+      }
       if (flags.json) {
         console.log(JSON.stringify(map, null, 2));
       } else {
         console.log(`trust map: ${map.rows.length} rows written to .fva/assess/trustmap.json`);
         for (const n of map.notes) console.log(`note: ${n}`);
       }
+      return;
+    }
+    case "emit-intent": {
+      const out = typeof flags.out === "string" ? flags.out : null;
+      if (!out) throw new Error("emit-intent needs --out <dir>");
+      const written = emitIntentDrafts(root, out, { diffRuns: readDiffRuns() });
+      for (const w of written) console.log(`wrote ${w} (draft: candidates only)`);
+      if (!written.length) console.log("(no candidates: run fva assess first)");
       return;
     }
     case "diff": {
@@ -317,7 +332,10 @@ async function main(): Promise<void> {
           return;
         }
       }
-      decideCandidate(root, id, decision);
+      if (decision === "rejected" && typeof flags.reason !== "string") {
+        throw new Error(`review ${id} --reject needs --reason <text>: a rejection records why`);
+      }
+      decideCandidate(root, id, decision, typeof flags.reason === "string" ? flags.reason : undefined);
       console.log(`${id}: ${decision}`);
       return;
     }
@@ -328,6 +346,16 @@ async function main(): Promise<void> {
 
 function diffAllEqual(run: { summary: { diverged: number; oracle_failed: number } }): boolean {
   return run.summary.diverged === 0 && run.summary.oracle_failed === 0;
+}
+
+/** Every --diff-run <file> (fva diff run records) for intent links. */
+function readDiffRuns(): Array<{ run_id?: string; cases: [] }> {
+  const out = [];
+  const argv = process.argv;
+  for (let i = 0; i < argv.length - 1; i++) {
+    if (argv[i] === "--diff-run") out.push(JSON.parse(readFileSync(argv[i + 1], "utf-8")));
+  }
+  return out;
 }
 
 function collectEntries(flags: Record<string, string | boolean>): string[] {

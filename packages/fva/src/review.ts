@@ -29,11 +29,13 @@ export function decideCandidate(
   root: string,
   id: string,
   decision: NonNullable<Candidate["decision"]>,
+  reason?: string,
 ): Candidate {
   const candidates = readCandidates(root);
   const c = candidates.find((x) => x.id === id);
   if (!c) throw new Error(`no candidate ${id}`);
   c.decision = decision;
+  if (reason) c.reason = reason;
   writeCandidates(root, candidates);
   return c;
 }

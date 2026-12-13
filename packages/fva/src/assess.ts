@@ -245,6 +245,8 @@ export interface Candidate {
   falsified: boolean;
   falsificationEvidence?: string;
   decision?: CandidateDecision;
+  /** Entry point / module the candidate belongs to (issue #5). */
+  entryPoint?: string;
   /** Why it was rejected (recorded, issue #5). */
   reason?: string;
   /** Divergences: the requirement, case and replay command. */
@@ -293,8 +295,15 @@ export function daikonCandidates(
     origin: "daikon" as const,
     statement: `${inv.procedure}:::${inv.kind} ${inv.statement}`,
     evidence,
+    entryPoint: procedureName(inv.procedure),
     falsified: false,
   }));
+}
+
+/** Daikon names procedures like `..parse(int, char *)` or `foo`. */
+export function procedureName(p: string): string {
+  const m = p.replace(/^\.+/, "").match(/([A-Za-z_]\w*)\s*(?:\(|$)/);
+  return m ? m[1] : p;
 }
 
 /** EVA's observed value sets are candidate invariants: ranges and NULL
@@ -314,6 +323,7 @@ export function candidatesFromEva(summaries: EvaSummary[]): Candidate[] {
           statement: `${m[1]} ∈ {${m[2].trim()}`,
           evidence: `.fva/assess/eva-${s.entryPoint}.txt`,
           falsified: false,
+          entryPoint: s.entryPoint,
         });
       }
     }
