@@ -1,0 +1,1 @@
+{"id": "tabs", "requirement": "REQ-WS-2", "source": "fuzz", "stdin": "alpha\tbeta gamma\n", "exercises": ["main"]}

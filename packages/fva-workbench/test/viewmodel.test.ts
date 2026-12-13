@@ -97,3 +97,15 @@ describe("treemap layout", () => {
     }
   });
 });
+
+describe("divergences in the review queue (issue #2)", () => {
+  it("untriaged divergences rank with falsified candidates and keep their replay command", () => {
+    const q = reviewQueue([
+      { id: "CAND-001", origin: "eva", statement: "x >= 0", evidence: "eva", falsified: false },
+      { id: "DIV-002", origin: "diff", statement: "case tabs diverges", evidence: "@3", falsified: false, replay: "fva-mcp diff --config d --case tabs" },
+    ]);
+    expect(q[0].id).toBe("DIV-002");
+    expect(q[0].state).toBe("divergence");
+    expect(q[0].replay).toContain("--case tabs");
+  });
+});

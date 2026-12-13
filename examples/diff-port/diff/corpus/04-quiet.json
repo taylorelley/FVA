@@ -1,0 +1,1 @@
+{"id": "quiet", "requirement": "REQ-WS-4", "source": "scenario", "args": ["-q"], "stdin": "one two\n", "exercises": ["main"]}

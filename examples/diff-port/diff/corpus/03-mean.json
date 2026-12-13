@@ -1,0 +1,1 @@
+{"id": "mean", "requirement": "REQ-WS-3", "source": "test", "stdin": "a bb ccc\n", "exercises": ["main"]}

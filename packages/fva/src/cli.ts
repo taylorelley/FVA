@@ -24,6 +24,7 @@ import {
 } from "./assess.js";
 import { locateDaikon, runDaikonC, cFrontendStatus } from "./daikon.js";
 import { readCandidates, writeCandidates, decideCandidate } from "./review.js";
+import { runDiff, queueDivergences, triageDivergence } from "./diff.js";
 
 const USAGE = `fva: the Formal Verification Agent harness
 
@@ -38,6 +39,8 @@ Usage:
              [--include <args>] [--root <dir>] [--json]
   fva review [--root <dir>] [--json]
   fva review <CAND-ID> --promote|--reject|--suspicious [--root <dir>]
+  fva review <DIV-ID> --port-bug|--keep-legacy|--fix-legacy [--note <text>]
+  fva diff --diff <dir> [--root <dir>] [--json]
   fva --version | --help
 
 --model-stub replays a recorded model (JSON list of assistant messages);
@@ -260,6 +263,23 @@ async function main(): Promise<void> {
       }
       return;
     }
+    case "diff": {
+      const diffDir = typeof flags.diff === "string" ? flags.diff : null;
+      if (!diffDir) throw new Error("diff needs --diff <dir> (holding diff.json, the corpus and the locked normalisers)");
+      const config = loadConfig(root);
+      const run = runDiff(process.env.FVA_MCP_BIN ?? config.fvaMcp, diffDir);
+      const queued = queueDivergences(root, run);
+      if (flags.json) {
+        console.log(JSON.stringify({ run, queued }, null, 2));
+      } else {
+        const s = run.summary;
+        console.log(`fva diff ${run.run_id ?? ""}: ${s.equal} equal, ${s.diverged} diverged, ${s.oracle_failed} oracle-failed (evidence label: tested)`);
+        for (const q of queued) console.log(`  queued ${q.id}: ${q.statement}\n    replay: ${q.replay}`);
+        if (run.citation) console.log(`cite as: ${run.citation}`);
+      }
+      process.exit(diffAllEqual(run) ? 0 : 1);
+      return;
+    }
     case "review": {
       const pos = typeof flags._positional === "string" ? String(flags._positional).split(/\s+/) : [];
       if (!pos.length) {
@@ -277,6 +297,12 @@ async function main(): Promise<void> {
         return;
       }
       const id = pos[0];
+      const triage = flags["port-bug"] ? "port-bug" : flags["keep-legacy"] ? "keep-legacy" : flags["fix-legacy"] ? "fix-legacy" : null;
+      if (triage) {
+        const c = triageDivergence(root, id, triage, typeof flags.note === "string" ? flags.note : "");
+        console.log(`${id}: ${triage}${c.changeRequest ? ` (change request ${c.changeRequest} raised)` : ""}`);
+        return;
+      }
       const decision = flags.promote ? "promoted" : flags.reject ? "rejected" : flags.suspicious ? "suspicious" : null;
       if (!decision) throw new Error(`review ${id} needs --promote, --reject or --suspicious`);
       // Promotion into a spec proposal is a human-gated action; the CLI
@@ -298,6 +324,10 @@ async function main(): Promise<void> {
     default:
       throw new Error(`unknown command ${command || "(none)"}\n\n${USAGE}`);
   }
+}
+
+function diffAllEqual(run: { summary: { diverged: number; oracle_failed: number } }): boolean {
+  return run.summary.diverged === 0 && run.summary.oracle_failed === 0;
 }
 
 function collectEntries(flags: Record<string, string | boolean>): string[] {

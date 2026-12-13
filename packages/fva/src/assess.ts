@@ -236,14 +236,36 @@ export function trustMapFromEva(target: string, depth: Depth, summaries: EvaSumm
 /** A candidate invariant awaiting review (design-spec.md §3.2.3). */
 export interface Candidate {
   id: string;
-  origin: "eva" | "daikon";
+  /** eva/daikon: inferred invariants. diff: a divergence from the
+   *  legacy oracle (fva diff, issue #2) awaiting triage. */
+  origin: "eva" | "daikon" | "diff";
   statement: string;
   evidence: string;
   /** Falsification status after fuzzing. */
   falsified: boolean;
   falsificationEvidence?: string;
-  decision?: "promoted" | "rejected" | "suspicious";
+  decision?: CandidateDecision;
+  /** Why it was rejected (recorded, issue #5). */
+  reason?: string;
+  /** Divergences: the requirement, case and replay command. */
+  requirement?: string;
+  caseId?: string;
+  replay?: string;
+  /** fix-legacy: the change request that authorises the new behaviour. */
+  changeRequest?: string;
 }
+
+/** Invariant candidates: promoted | rejected | suspicious. Divergences:
+ *  port-bug (fix the new code), keep-legacy (the legacy behaviour is the
+ *  requirement), fix-legacy (a legacy bug to fix: needs a change request,
+ *  never a silent update of the expected output). */
+export type CandidateDecision =
+  | "promoted"
+  | "rejected"
+  | "suspicious"
+  | "port-bug"
+  | "keep-legacy"
+  | "fix-legacy";
 
 /** Write the assessment artefacts: per-entry EVA logs + the Trust Map. */
 export function writeAssessArtifacts(root: string, summaries: EvaSummary[], map: TrustMap): void {

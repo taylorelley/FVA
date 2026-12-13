@@ -53,6 +53,11 @@ export interface Candidate {
   falsified: boolean;
   falsificationEvidence?: string;
   decision?: string;
+  /** Divergences from fva diff (issue #2): requirement, replay command
+   *  and, for fix-legacy, the change request. */
+  requirement?: string;
+  replay?: string;
+  changeRequest?: string;
 }
 
 /** Map a trust-map row's status string onto the verdict vocabulary. */
@@ -105,6 +110,12 @@ export function reviewQueue(candidates: Candidate[]): Array<Candidate & { impact
         state = "suspicious";
       }
       if (c.decision === "promoted") impact -= 1;
+      // An untriaged divergence from the legacy oracle is a potential
+      // port bug: it ranks with falsified candidates.
+      if (c.origin === "diff" && !c.decision) {
+        impact += 2;
+        state = "divergence";
+      }
       if (c.decision) state = c.decision;
       return { ...c, impact, state };
     })

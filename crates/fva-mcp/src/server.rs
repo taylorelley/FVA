@@ -1,7 +1,7 @@
 //! The MCP server: one tool per policy-relevant action.
 //!
-//! Read-only tools: fva_check, fva_prove. Writing tools (fva_lock,
-//! fva_apply_repair, fva_export_evidence) require an approval token issued
+//! Read-only tools: fva_check, fva_prove, fva_diff. Writing tools (fva_lock,
+//! fva_apply_repair, fva_export_evidence, fva_diff_lock) require an approval token issued
 //! by the harness; without a valid token they refuse (BUILD_BRIEF.md §3.7).
 
 use crate::core::Core;
@@ -70,6 +70,30 @@ pub struct ExportInput {
     pub out_dir: String,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DiffInput {
+    /// Directory holding diff.json, the corpus and the locked normalisers.
+    pub diff_dir: String,
+    /// Run only this case (a replay); the run record is not rewritten.
+    #[serde(default)]
+    pub case: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DiffLockInput {
+    /// Directory holding diff.json and the normalisers file.
+    pub diff_dir: String,
+    /// Approval token for action `lock-normalisers` on diff_dir.
+    pub approval_token: String,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct DiffOutput {
+    /// The diff run record: one schema result per case, the summary, the
+    /// run id and (for full runs) the citation an open-pdd receipt uses.
+    pub run: serde_json::Value,
+}
+
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct CheckOutput {
     pub report: serde_json::Value,
@@ -123,6 +147,35 @@ impl FvaMcpServer {
         let value = serde_json::to_value(&result)
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         Ok(Json(ProveOutput { result: value }))
+    }
+
+    #[tool(
+        name = "fva_diff",
+        description = "Differential run: every corpus case against the legacy oracle and the candidate, compared after the locked normalisers. Returns one schema result per case (equal / diverged with minimal diff and replay command / oracle-failed). Evidence label: tested. Refuses when the normalisers changed since approval."
+    )]
+    fn diff(
+        &self,
+        Parameters(DiffInput { diff_dir, case }): Parameters<DiffInput>,
+    ) -> Result<Json<DiffOutput>, ErrorData> {
+        let run = crate::diff::run(&PathBuf::from(diff_dir), case.as_deref())
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(Json(DiffOutput { run }))
+    }
+
+    #[tool(
+        name = "fva_diff_lock",
+        description = "Approve and lock the diff normalisers (each one is an assumption). Requires an approval token."
+    )]
+    fn diff_lock(
+        &self,
+        Parameters(DiffLockInput {
+            diff_dir,
+            approval_token,
+        }): Parameters<DiffLockInput>,
+    ) -> Result<Json<MessageOutput>, ErrorData> {
+        let message = crate::diff::lock(&self.core, &PathBuf::from(diff_dir), &approval_token)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(Json(MessageOutput { message }))
     }
 
     #[tool(

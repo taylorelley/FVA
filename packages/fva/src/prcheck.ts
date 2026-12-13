@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { HarnessConfig } from "./config.js";
+import { normaliserLockProblems } from "./diff.js";
 
 export interface ObligationState {
   status: string; // pass | fail (gate level)
@@ -86,7 +87,11 @@ export function prCheck(
 export function prCheckMain(config: HarnessConfig, baseDir: string, headDir: string): number {
   const r = prCheck(config, baseDir, headDir);
   console.log(r.line);
-  return r.regression ? 1 : 0;
+  // Differential normalisers are reviewed like a spec: an unapproved
+  // change fails the check (issue #2).
+  const problems = normaliserLockProblems(headDir);
+  for (const p of problems) console.log(`normalisers: ${p}`);
+  return r.regression || problems.length ? 1 : 0;
 }
 
 export { existsSync, join };

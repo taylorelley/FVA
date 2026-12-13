@@ -4,7 +4,7 @@
  * suggested to docs/change-requests/, mark the obligation unknown, and
  * move on. A locked spec is never weakened to get a pass (non-negotiable 2).
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface ChangeRequest {
@@ -59,7 +59,6 @@ ${req.suggestion}
 }
 
 function listCrIds(dir: string): string[] {
-  const { readdirSync } = require("node:fs") as typeof import("node:fs");
   try {
     return readdirSync(dir).filter((f) => f.startsWith("CR-") && f.endsWith(".md"));
   } catch {

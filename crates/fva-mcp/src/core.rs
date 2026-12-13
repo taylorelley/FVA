@@ -188,6 +188,7 @@ impl Core {
             log_path,
             counterexample,
             gates: vec![],
+            differential: None,
         })
     }
 
@@ -285,15 +286,30 @@ impl Core {
         // The project as verified (minus the results dir): replay re-runs
         // the gates on this copy and compares every verdict.
         copy_project(config_dir, &out_dir.join("project"))?;
+        // A differential run (issue #2), when the project has one: the
+        // record goes next to the receipt and replay re-runs it.
+        let diff_run = config_dir.join("diff").join(crate::diff::RUN_FILE);
+        let mut contents = vec![
+            "receipt.md",
+            "receipt.json",
+            "results/",
+            "project/",
+            "replay.sh",
+            "compare.py",
+            "manifest.json",
+        ];
+        if diff_run.is_file() {
+            std::fs::create_dir_all(out_dir.join("diff")).map_err(|e| format!("{e}"))?;
+            std::fs::copy(&diff_run, out_dir.join("diff/diff-run.json"))
+                .map_err(|e| format!("cannot copy the diff run: {e}"))?;
+            contents.push("diff/diff-run.json");
+        }
         write_replay_scripts(out_dir)?;
         let manifest = serde_json::json!({
             "format": "fva-evidence-bundle",
             "format_version": 2,
             "config": cfg,
-            "contents": [
-                "receipt.md", "receipt.json", "results/", "project/",
-                "replay.sh", "compare.py", "manifest.json"
-            ],
+            "contents": contents,
             "replay": "sh replay.sh  (re-runs every gate on the bundled project and compares all verdicts; exit 0 = reproduced)",
             "open_pdd": self.open_pdd.display().to_string(),
             "open_pdd_rev": pinned("OPEN_PDD_REV"),
@@ -455,7 +471,14 @@ if ! command -v "$PDD" >/dev/null 2>&1; then
   exit 2
 fi
 "$PDD" --config "$HERE/project" check --all --json > "$HERE/replay-report.json"
-exec python3 "$HERE/compare.py" "$HERE/replay-report.json" "$HERE/receipt.json"
+python3 "$HERE/compare.py" "$HERE/replay-report.json" "$HERE/receipt.json"
+# Differential evidence (fva diff): re-run the corpus against both
+# targets and compare every case outcome with the bundled run.
+if [ -f "$HERE/diff/diff-run.json" ]; then
+  MCP=${FVA_MCP_BIN:-fva-mcp}
+  "$MCP" diff --config "$HERE/project/diff" --json > "$HERE/replay-diff.json" || true
+  python3 "$HERE/compare.py" --diff "$HERE/replay-diff.json" "$HERE/diff/diff-run.json"
+fi
 "#;
     std::fs::write(out_dir.join("replay.sh"), sh)
         .map_err(|e| format!("cannot write replay.sh: {e}"))?;
@@ -468,6 +491,24 @@ produced both runs). Exit 0 = reproduced, 1 = a verdict differs.
 """
 import json
 import sys
+
+if sys.argv[1] == "--diff":
+    # Differential runs: every case must reproduce the same outcome
+    # under the same locked normalisers.
+    got = json.load(open(sys.argv[2]))
+    want = json.load(open(sys.argv[3]))
+    outcomes = lambda r: {c["case_id"]: c["result"]["differential"]["outcome"] for c in r.get("cases", [])}
+    g, w = outcomes(got), outcomes(want)
+    bad = [f"{k}: bundle says {v}, replay says {g.get(k, 'missing')}" for k, v in sorted(w.items()) if g.get(k) != v]
+    if got.get("normalisers_sha256") != want.get("normalisers_sha256"):
+        bad.append("normalisers differ from the bundled run")
+    for line in bad:
+        print("MISMATCH diff", line)
+    if bad:
+        print(f"replay: {len(bad)} of {len(w)} differential cases not reproduced")
+        sys.exit(1)
+    print(f"replay: all {len(w)} differential cases reproduced")
+    sys.exit(0)
 
 replay = json.load(open(sys.argv[1]))
 receipt = json.load(open(sys.argv[2]))

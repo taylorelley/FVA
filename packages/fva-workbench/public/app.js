@@ -107,7 +107,8 @@ function renderQueue(data) {
   const candidates = data.candidates ?? [];
   // Sorted by impact: falsified/suspicious first (potential defects).
   queueItems = [...candidates].sort((a, b) => {
-    const impact = (c) => (c.falsified ? 2 : 0) + (c.decision === "suspicious" ? 3 : 0);
+    const impact = (c) =>
+      (c.falsified ? 2 : 0) + (c.decision === "suspicious" ? 3 : 0) + (c.origin === "diff" && !c.decision ? 2 : 0);
     return impact(b) - impact(a) || a.id.localeCompare(b.id);
   });
   if (!queueItems.length) {
@@ -126,6 +127,8 @@ function renderQueue(data) {
       el("div", {}, [el("strong", { text: `${c.id} [${c.origin}] ` }), ...badges]),
       el("div", { text: c.statement }),
       el("div", { class: "meta", text: `Evidence: ${c.evidence}${c.falsificationEvidence ? ` — ${c.falsificationEvidence}` : ""}` }),
+      ...(c.replay ? [el("div", { class: "meta" }, [el("span", { text: "Replay: " }), el("code", { text: c.replay })])] : []),
+      ...(c.changeRequest ? [el("div", { class: "meta", text: `Change request: ${c.changeRequest}` })] : []),
     ]);
     list.appendChild(li);
   });

@@ -22,6 +22,9 @@ typify::import_types!(
         FvaProverResultVerdict = { rename = "Verdict" },
         FvaProverResultGatesItem = { rename = "GateResult" },
         FvaProverResultGatesItemStatus = { rename = "GateStatus" },
+        FvaProverResultDifferential = { rename = "Differential" },
+        FvaProverResultDifferentialOutcome = { rename = "DiffOutcome" },
+        FvaProverResultDifferentialEvidenceLabel = { rename = "EvidenceLabel" },
     },
 );
 
@@ -118,6 +121,7 @@ mod tests {
             log_path: "pdd/results/verify.txt".to_string(),
             counterexample: None,
             gates: vec![],
+            differential: None,
         };
         let v = serde_json::to_value(&r).unwrap();
         assert!(validate(&v).is_ok(), "{v}");

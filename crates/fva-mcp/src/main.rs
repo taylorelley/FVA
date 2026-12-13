@@ -6,6 +6,7 @@
 //! Human-readable output by default, `--json` everywhere.
 
 mod core;
+mod diff;
 mod server;
 
 use core::Core;
@@ -23,10 +24,12 @@ Usage:
   fva-mcp repair --config <dir> --token <approval-token> --diff <path>
   fva-mcp export --config <dir> --token <approval-token> --out <dir>
   fva-mcp replay <bundle-dir-or-tar.gz>
+  fva-mcp diff --config <diff-dir> [--case <id>] [--json]
+  fva-mcp diff-lock --config <diff-dir> --token <approval-token>
   fva-mcp issue-token --action <name> --target <target>
   fva-mcp --version | --help
 
-Writing actions (lock, repair, export) refuse without a valid approval
+Writing actions (lock, repair, export, diff-lock) refuse without a valid approval
 token issued by the harness (HMAC, per action+target, 10-minute lifetime).
 open-pdd is found via OPEN_PDD_BIN or PATH; the approval secret via
 FVA_SECRET_FILE or .fva/secret (FVA_APPROVAL_SECRET overrides).";
@@ -43,6 +46,7 @@ struct Args {
     target: Option<String>,
     diff: Option<PathBuf>,
     out: Option<PathBuf>,
+    case: Option<String>,
 }
 
 fn parse() -> Result<Args, String> {
@@ -59,6 +63,7 @@ fn parse() -> Result<Args, String> {
         target: None,
         diff: None,
         out: None,
+        case: None,
     };
     let value = |it: &mut dyn Iterator<Item = String>, flag: &str| {
         it.next().ok_or_else(|| format!("{flag} needs a value"))
@@ -86,6 +91,7 @@ fn parse() -> Result<Args, String> {
             "--target" => a.target = Some(value(&mut it, "--target")?),
             "--diff" => a.diff = Some(PathBuf::from(value(&mut it, "--diff")?)),
             "--out" => a.out = Some(PathBuf::from(value(&mut it, "--out")?)),
+            "--case" => a.case = Some(value(&mut it, "--case")?),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
             s if a.command.is_empty() => a.command = s.to_string(),
             s if a.positional.is_none() && a.command == "replay" => {
@@ -209,6 +215,31 @@ fn run(core: &Core, a: &Args) -> Result<(), String> {
             let code = core.replay_bundle(std::path::Path::new(&bundle))?;
             std::process::exit(code);
         }
+        "diff" => {
+            let record = diff::run(&a.config, a.case.as_deref())?;
+            if a.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&record).unwrap_or_default()
+                );
+            } else {
+                print_text_diff(&record);
+            }
+            let s = &record["summary"];
+            if s["diverged"].as_u64() == Some(0) && s["oracle_failed"].as_u64() == Some(0) {
+                Ok(())
+            } else {
+                std::process::exit(1);
+            }
+        }
+        "diff-lock" => {
+            let token = a
+                .token
+                .as_deref()
+                .ok_or("diff-lock needs --token (approval of the normalisers)")?;
+            println!("{}", diff::lock(core, &a.config, token)?);
+            Ok(())
+        }
         "issue-token" => {
             let action = a.action.as_deref().ok_or("issue-token needs --action")?;
             let target = a.target.as_deref().ok_or("issue-token needs --target")?;
@@ -239,6 +270,35 @@ fn verdict_word(r: &fva_schema::FvaProverResult) -> &'static str {
         fva_schema::Verdict::Failed => "failed",
         fva_schema::Verdict::Unknown => "unknown",
         fva_schema::Verdict::Timeout => "timeout",
+    }
+}
+
+fn print_text_diff(record: &serde_json::Value) {
+    let s = &record["summary"];
+    println!(
+        "fva diff {}: {} equal, {} diverged, {} oracle-failed (evidence label: tested)",
+        record["run_id"].as_str().unwrap_or("(single case)"),
+        s["equal"],
+        s["diverged"],
+        s["oracle_failed"]
+    );
+    for c in record["cases"].as_array().into_iter().flatten() {
+        let d = &c["result"]["differential"];
+        println!(
+            "  {:<14} {:<10} {}",
+            d["outcome"].as_str().unwrap_or("?"),
+            c["case_id"].as_str().unwrap_or("?"),
+            c["requirement"].as_str().unwrap_or("")
+        );
+        if let Some(trace) = c["result"]["counterexample"]["trace"].as_str() {
+            for l in trace.lines() {
+                println!("      {l}");
+            }
+            println!("      replay: {}", d["replay"].as_str().unwrap_or(""));
+        }
+    }
+    if let Some(cite) = record["citation"].as_str() {
+        println!("cite as: {cite}");
     }
 }
 

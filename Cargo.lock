@@ -464,6 +464,7 @@ dependencies = [
  "digest 0.10.7",
  "fva-schema",
  "hmac",
+ "regex",
  "rmcp",
  "serde",
  "serde_json",
