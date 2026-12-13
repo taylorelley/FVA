@@ -14,6 +14,7 @@ export * from "./fuzz.js";
 export * from "./gates.js";
 export * from "./greenfield.js";
 export * from "./ledger.js";
+export * from "./planport.js";
 export * from "./prcheck.js";
 export * from "./loop.js";
 export * from "./model.js";

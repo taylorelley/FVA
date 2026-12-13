@@ -125,6 +125,80 @@ The bundle carries the project as verified, the receipt with results, and
 (`nix develop`, or `scripts/install-tools.sh` at the same pins) and the
 pinned open-pdd revision.
 
+## 8. Plan a legacy port (`fva plan-port`)
+
+`fva plan-port` turns the call graph from
+[safety-analysis-toolkit](https://github.com/taylorelley/safety-analysis-toolkit)
+into a superswarm run plan: one epic per module, leaves first, each with
+a C ABI contract and the open-pdd task flow (intent draft, spec lock,
+translation, differential tests with `fva diff --diff port/<slug>/diff`,
+90% coverage, proofs).
+
+```sh
+# 1. In the legacy project, with the toolkit installed: index the build.
+safety trace --format json        # writes .safety/runs/<RUN>/trace.json
+
+# 2. Plan the port (group by translation unit, directory or a map file):
+node packages/fva/dist/cli.js plan-port \
+  --graph .safety/runs/<RUN>/trace.json --group tu \
+  --out docs/superagent/plans/port.md
+
+# 3. A person resolves the gaps it lists, then regenerates:
+node packages/fva/dist/cli.js plan-port --graph <trace.json> --group tu \
+  --resolve port-decisions.json --out docs/superagent/plans/port.md
+```
+
+Input: the toolkit's `trace.json` (`{ manifest, variant_graphs, symbols }`).
+Each symbol carries its USR, name, location, direct callee USRs (`calls`)
+and a count of call sites the toolkit could not resolve
+(`unresolved_calls`). The graph is per build; pass `--build <name>` when it
+holds more than one. Paths are taken relative to the common directory of
+the build's symbols (override with `--source-root`).
+
+Grouping: `--group tu` (default) makes one module per source file,
+`--group dir` one per directory, and `--group map --map <file>` reads
+`{"version": 1, "modules": [{"name", "files": [globs], "functions": [names]}]}`.
+A function the map leaves out, or puts in two modules, is an error.
+
+Nothing is resolved for you. These become **gaps**, each its own epic that
+the affected module epics depend on:
+
+- a **cycle** between modules (found with Tarjan's SCC algorithm);
+- an **indirect** call: a function the toolkit reports with unresolved
+  (indirect, virtual or lambda) call sites;
+- an **unknown** edge: a call to a function declared in the sources but
+  defined nowhere in this build.
+
+Calls to functions the toolkit never saw declared (it skips system
+headers, so the C library) are listed per epic as C imports, not gaps.
+
+The resolve file records one decision per gap id, each with a rationale:
+
+```json
+{"version": 1, "decisions": [
+  {"gap": "cycle:src/UriCommon,src/UriNormalize", "action": "merge", "name": "src/UriCore", "rationale": "..."},
+  {"gap": "indirect:c:@F@uriEmulateCalloc", "targets": [], "rationale": "..."},
+  {"gap": "unknown:c:@F@uriParseIpFourAddressA", "external": true, "rationale": "..."}
+]}
+```
+
+A cycle can also be broken (`"action": "break", "drop": [{"from", "to"}]`:
+the caller keeps calling the C side through the ABI). A decision for a gap
+that is not in the graph is an error, never ignored.
+
+The contracts name each exported function, where it is declared and the
+shape of its Rust `extern "C"` signature. The trace graph records no
+types, so prototypes are not invented: `fva shim` (taylorelley/FVA#7)
+generates the header and Rust signatures from the declarations.
+
+To check a plan with superswarm's own parser (the one its broker runs at
+`superswarm start`; superswarm has no `--dry-run` flag at the revision
+checked):
+
+```sh
+node scripts/validate-run-plan.mjs <superswarm-checkout> docs/superagent/plans/port.md
+```
+
 ## What a verdict does NOT mean
 
 - A legacy assessment (`fva assess`) reports **absence of runtime errors

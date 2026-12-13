@@ -95,6 +95,20 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
   adapter/plugin contract (Backend trait, uniform result schema) is the
   extension point a FRET plugin would use.
 
+- **Port planner (`fva plan-port`, #6):** reads safety-analysis-toolkit's
+  `trace.json` (call edges and unresolved-call counts per symbol, at
+  toolkit rev 4c31489), groups functions by directory, translation unit or
+  a map file, orders modules leaf-first (Tarjan SCCs, ties by name) and
+  writes a superswarm run plan: one epic per module with a C ABI contract
+  and the open-pdd task flow. Cycles, indirect calls and unknown edges are
+  listed as gaps whose epics block the affected modules until a person
+  records a decision (`--resolve`). Evidence: packages/fva/test/
+  planport.test.ts (28 tests on a hand-written fixture modelled on a
+  uriparser slice, with a planted cycle and unknown edge); the generated
+  plans, with and without open gaps, are accepted by superswarm's own
+  `parseRunPlan` (rev 54c8fc7) via scripts/validate-run-plan.mjs, run
+  locally with SUPERSWARM_DIR set (2 more tests, skipped without it).
+
 ## Not yet (staged by milestone)
 
 - M6 standard-depth Daikon integration (CR-001) and deep-depth
@@ -104,6 +118,17 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
   with nix (sandbox fallback: scripts/install-tools.sh, ADR-0004).
 - Nix: the flake is CI-evaluated; verdict-bearing Nix runs need a machine
   with nix (sandbox fallback: scripts/install-tools.sh, ADR-0004).
+- `fva plan-port` on real uriparser: the toolkit's native indexer
+  (`safety-source-index`, Clang/LLVM) is not available in this
+  environment, so no real
+  uriparser trace graph exists yet and the acceptance run ("a plan
+  superswarm accepts, on uriparser") is open. superswarm has no
+  `start --dry-run`; its parser check runs only where a checkout is given
+  (SUPERSWARM_DIR), not in CI. Contracts carry no prototypes (the graph
+  records no types) until `fva shim` (#7) lands. The epics' task
+  commands are referenced by name: `fva diff --diff <dir>` (#2) and
+  `fva assess --emit-intent` (#5) are built in parallel and were not run
+  from a generated plan.
 
 ## Known limitations
 

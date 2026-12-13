@@ -26,6 +26,7 @@ import { locateDaikon, runDaikonC, cFrontendStatus } from "./daikon.js";
 import { readCandidates, writeCandidates, decideCandidate } from "./review.js";
 import { runDiff, queueDivergences, triageDivergence } from "./diff.js";
 import { emitIntentDrafts } from "./intent.js";
+import { planPortMain } from "./planport.js";
 
 const USAGE = `fva: the Formal Verification Agent harness
 
@@ -44,6 +45,9 @@ Usage:
   fva review <CAND-ID> --promote|--reject|--suspicious [--reason <text>] [--root <dir>]
   fva review <DIV-ID> --port-bug|--keep-legacy|--fix-legacy [--note <text>]
   fva diff --diff <dir> [--root <dir>] [--json]
+  fva plan-port --graph <trace.json> [--group dir|tu|map] [--map <file>]
+                [--resolve <file>] [--build <name>] [--source-root <dir>]
+                --out <plan.md> [--json]
   fva --version | --help
 
 --model-stub replays a recorded model (JSON list of assistant messages);
@@ -337,6 +341,10 @@ async function main(): Promise<void> {
       }
       decideCandidate(root, id, decision, typeof flags.reason === "string" ? flags.reason : undefined);
       console.log(`${id}: ${decision}`);
+      return;
+    }
+    case "plan-port": {
+      planPortMain(flags);
       return;
     }
     default:
