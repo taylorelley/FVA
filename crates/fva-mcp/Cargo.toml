@@ -3,6 +3,7 @@ name = "fva-mcp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "FVA tool layer: one MCP server with a CLI twin, wrapping open-pdd and every prover behind the shared result schema."
 
 [lints]
@@ -15,6 +16,7 @@ serde_json = { workspace = true }
 rmcp = { version = "3", features = ["transport-io", "transport-child-process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
 sha2 = "0.10"
+regex = "1"
 hmac = "0.12"
 digest = "0.10"
 

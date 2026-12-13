@@ -1,0 +1,103 @@
+{
+  "title": "Ring buffer (FVA generic example)",
+  "assurance_level": null,
+  "requirements": [
+    {
+      "id": "RB-001",
+      "summary": "Capacity. A ring buffer stores at most its capacity bytes; the stored count never exceeds capacity, and a ...",
+      "evidence": "proved",
+      "where": [
+        "contract of `new`, `count`",
+        "spec cited in `src/ring.rs`, `src/spec.rs`",
+        "tests in `tests/shell.rs`",
+        "mutants M01"
+      ]
+    },
+    {
+      "id": "RB-002",
+      "summary": "Write. Appending a byte to a non-full buffer stores it and increases the count by one; appending to a full ...",
+      "evidence": "proved",
+      "where": [
+        "contract of `write`",
+        "spec cited in `src/ring.rs`",
+        "tests in `tests/shell.rs`",
+        "mutants M02"
+      ]
+    },
+    {
+      "id": "RB-003",
+      "summary": "Read. Removing a byte from a non-empty buffer returns the oldest byte and decreases the count by one; reading ...",
+      "evidence": "proved",
+      "where": [
+        "contract of `read`",
+        "spec cited in `src/ring.rs`",
+        "tests in `tests/shell.rs`",
+        "mutants M03, M04"
+      ]
+    }
+  ],
+  "register": [],
+  "run": {
+    "gates": [
+      {
+        "gate": "spec-lock",
+        "status": "pass",
+        "summary": "5 of 5 locked files match pdd.lock"
+      },
+      {
+        "gate": "trace",
+        "status": "pass",
+        "summary": "3 requirements: 3 proved, 0 tested, 0 assumed"
+      },
+      {
+        "gate": "escape-hatch",
+        "status": "pass",
+        "summary": "0 escape hatches, 0 trusted source files, 0 register entries (0 not signed off)"
+      },
+      {
+        "gate": "contract",
+        "status": "pass",
+        "summary": "4 public core functions bound to 4 locked spec functions"
+      },
+      {
+        "gate": "verify",
+        "status": "not run",
+        "summary": ""
+      },
+      {
+        "gate": "test",
+        "status": "not run",
+        "summary": ""
+      },
+      {
+        "gate": "mutate",
+        "status": "not run",
+        "summary": ""
+      }
+    ],
+    "verus_version": null,
+    "locked": [
+      {
+        "file": "open-pdd.toml",
+        "sha256": "663133b82459de42a6c6fbfddf56d08ef92c479221561c1cd93d982390f4cda9"
+      },
+      {
+        "file": "intent.md",
+        "sha256": "1fdd9ce01a5e95b27f391e8c85a438490f6e3d62eb7c75e83d0633a0cb822d57"
+      },
+      {
+        "file": "trusted.md",
+        "sha256": "66cfa9cf1db9a7381950e92e2b8d74060884d3873ff8f92240aec9f3ca9a50d5"
+      },
+      {
+        "file": "src/spec.rs",
+        "sha256": "624350d5996a9a85c8b45195b441b411a0a0952b0b5a3d7fda26f7d0b67b7e38"
+      },
+      {
+        "file": "mutants.json",
+        "sha256": "d112cf1ca765a87b305e124fec6df310c7b539b528bebe2f5d30f06dba8a5e0c"
+      }
+    ]
+  },
+  "$comment": "Receipt from open-pdd at the pinned rev on examples/rust-generic, static gates only (verify/test/mutate not run: Kani is not installed where it was captured)."
+}

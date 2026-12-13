@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { updateCandidates } from "./review.js";
 
 export type Depth = "quick" | "standard" | "deep";
 
@@ -236,14 +237,43 @@ export function trustMapFromEva(target: string, depth: Depth, summaries: EvaSumm
 /** A candidate invariant awaiting review (design-spec.md §3.2.3). */
 export interface Candidate {
   id: string;
-  origin: "eva" | "daikon";
+  /** eva/daikon: inferred invariants. diff: a divergence from the
+   *  legacy oracle (fva diff, issue #2) awaiting triage. */
+  origin: "eva" | "daikon" | "diff";
   statement: string;
   evidence: string;
   /** Falsification status after fuzzing. */
   falsified: boolean;
   falsificationEvidence?: string;
-  decision?: "promoted" | "rejected" | "suspicious";
+  decision?: CandidateDecision;
+  /** Entry point / module the candidate belongs to (issue #5). */
+  entryPoint?: string;
+  /** Why it was rejected (recorded, issue #5). */
+  reason?: string;
+  /** Divergences: the requirement, case and replay command. */
+  requirement?: string;
+  caseId?: string;
+  /** Divergences: structured queue identity (stable dedup across runs). */
+  diffProjectId?: string;
+  caseSha256?: string;
+  normalisersSha256?: string;
+  diffOutcome?: "diverged" | "oracle-failed";
+  replay?: string;
+  /** fix-legacy: the change request that authorises the new behaviour. */
+  changeRequest?: string;
 }
+
+/** Invariant candidates: promoted | rejected | suspicious. Divergences:
+ *  port-bug (fix the new code), keep-legacy (the legacy behaviour is the
+ *  requirement), fix-legacy (a legacy bug to fix: needs a change request,
+ *  never a silent update of the expected output). */
+export type CandidateDecision =
+  | "promoted"
+  | "rejected"
+  | "suspicious"
+  | "port-bug"
+  | "keep-legacy"
+  | "fix-legacy";
 
 /** Write the assessment artefacts: per-entry EVA logs + the Trust Map. */
 export function writeAssessArtifacts(root: string, summaries: EvaSummary[], map: TrustMap): void {
@@ -255,7 +285,16 @@ export function writeAssessArtifacts(root: string, summaries: EvaSummary[], map:
   writeFileSync(join(dir, "trustmap.json"), JSON.stringify(map, null, 2) + "\n");
   const candidates = candidatesFromEva(summaries);
   if (candidates.length) {
-    writeFileSync(join(dir, "candidates.json"), JSON.stringify(candidates, null, 2) + "\n");
+    // Differential candidates live in this same queue (review.ts): EVA
+    // results replace EVA candidates, never the diff-owned ones (their
+    // triage decisions and change-request links would be lost). The
+    // read-merge-write is transactional (review.ts updateCandidates):
+    // a corrupt queue throws and is left intact, and a concurrent triage
+    // decision cannot be lost between our read and write.
+    updateCandidates(root, (existing) => {
+      const kept = existing.filter((c) => c.origin === "diff");
+      existing.splice(0, existing.length, ...candidates, ...kept);
+    });
   }
 }
 
@@ -271,8 +310,15 @@ export function daikonCandidates(
     origin: "daikon" as const,
     statement: `${inv.procedure}:::${inv.kind} ${inv.statement}`,
     evidence,
+    entryPoint: procedureName(inv.procedure),
     falsified: false,
   }));
+}
+
+/** Daikon names procedures like `..parse(int, char *)` or `foo`. */
+export function procedureName(p: string): string {
+  const m = p.replace(/^\.+/, "").match(/([A-Za-z_]\w*)\s*(?:\(|$)/);
+  return m ? m[1] : p;
 }
 
 /** EVA's observed value sets are candidate invariants: ranges and NULL
@@ -292,6 +338,7 @@ export function candidatesFromEva(summaries: EvaSummary[]): Candidate[] {
           statement: `${m[1]} ∈ {${m[2].trim()}`,
           evidence: `.fva/assess/eva-${s.entryPoint}.txt`,
           falsified: false,
+          entryPoint: s.entryPoint,
         });
       }
     }

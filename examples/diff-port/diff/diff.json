@@ -1,0 +1,15 @@
+{
+  "oracle": {
+    "name": "legacy-wordstat",
+    "kind": "local",
+    "command": ["../build/legacy-wordstat"]
+  },
+  "candidate": {
+    "name": "rust-wordstat",
+    "kind": "local",
+    "command": ["../build/port-wordstat"]
+  },
+  "corpus": "corpus",
+  "normalisers": "normalisers.json",
+  "timeout_secs": 10
+}

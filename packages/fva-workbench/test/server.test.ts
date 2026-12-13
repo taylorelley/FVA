@@ -84,3 +84,24 @@ describe("workbench server", () => {
     rmSync(emptyRoot, { recursive: true, force: true });
   });
 });
+
+describe("assurance data (issues #8, #9)", () => {
+  it("serves the GSN SVG from its fixed path and includes matrices and supply chain in the data", async () => {
+    const missing = await fetch(`${base}/api/gsn.svg`);
+    expect(missing.status).toBe(404);
+    // Recovery text must include the required --bundle argument.
+    expect(await missing.text()).toContain("fva assurance gsn --bundle <evidence-bundle-dir>");
+    mkdirSync(join(root, ".fva", "assurance"), { recursive: true });
+    writeFileSync(join(root, ".fva", "assurance", "gsn.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    writeFileSync(join(root, ".fva", "assurance", "gsn.json"), JSON.stringify({ nodes: [{ id: "G0", type: "goal", text: "t" }], links: [] }));
+    writeFileSync(join(root, ".fva", "assurance", "matrix-generic.json"), JSON.stringify({ profile: "generic", rows: [] }));
+    writeFileSync(join(root, ".fva", "supply-chain.json"), JSON.stringify({ tools: [], findings: [] }));
+    const svg = await fetch(`${base}/api/gsn.svg`);
+    expect(svg.status).toBe(200);
+    expect(svg.headers.get("content-type")).toContain("image/svg+xml");
+    const data = await (await fetch(`${base}/api/data`)).json();
+    expect(data.assurance.gsn.nodes[0].id).toBe("G0");
+    expect(data.assurance.matrices[0].profile).toBe("generic");
+    expect(data.supplyChain.tools).toEqual([]);
+  });
+});

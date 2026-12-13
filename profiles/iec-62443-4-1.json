@@ -1,0 +1,86 @@
+{
+  "id": "iec-62443-4-1",
+  "title": "IEC 62443-4-1 view (secure development lifecycle)",
+  "standard": "IEC 62443-4-1:2018",
+  "note": "Objective identifiers with our own short summaries; no standard text is reproduced. Every statement of what the standard requires is our reading and is marked [verify] until checked against the purchased or published text. A matrix built from this profile is a view of the evidence, not a compliance claim. Practice identifiers follow the standard's practice numbering as we read it; titles are paraphrased.",
+  "objectives": [
+    {
+      "id": "SM-6",
+      "title": "File integrity",
+      "summary": "Integrity of produced files can be checked. [verify]",
+      "evidence": [
+        "replay:bundle",
+        "provenance"
+      ]
+    },
+    {
+      "id": "SM-7",
+      "title": "Development environment security",
+      "summary": "The build and verification environment is controlled. [verify]",
+      "evidence": [
+        "toolchain:pinned",
+        "agent:guard-log"
+      ]
+    },
+    {
+      "id": "SM-9",
+      "title": "Externally provided components",
+      "summary": "Security of third-party components is assessed. [verify]",
+      "evidence": [
+        "sbom",
+        "dependency-review"
+      ]
+    },
+    {
+      "id": "SR-5",
+      "title": "Security requirements review",
+      "summary": "Requirements are reviewed and approved. [verify]",
+      "evidence": [
+        "requirements:labelled",
+        "agent:approval-log"
+      ]
+    },
+    {
+      "id": "SI-1",
+      "title": "Implementation review",
+      "summary": "Implementation is reviewed and analysed against the design. [verify]",
+      "evidence": [
+        "gate:contract",
+        "gate:verify",
+        "agent:model-identity"
+      ]
+    },
+    {
+      "id": "SVV-1",
+      "title": "Security requirements testing",
+      "summary": "Requirements are tested. [verify]",
+      "evidence": [
+        "gate:test"
+      ]
+    },
+    {
+      "id": "SVV-3",
+      "title": "Vulnerability testing",
+      "summary": "Known vulnerability checks are run. [verify]",
+      "evidence": [
+        "dependency-review"
+      ]
+    },
+    {
+      "id": "DM-1",
+      "title": "Receiving defect reports",
+      "summary": "Divergences and findings are triaged by a person. [verify]",
+      "evidence": [
+        "diff:clean"
+      ]
+    },
+    {
+      "id": "SUM-2",
+      "title": "Update documentation",
+      "summary": "Released artefacts carry their provenance. [verify]",
+      "evidence": [
+        "provenance"
+      ]
+    }
+  ]
+}

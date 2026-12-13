@@ -1,0 +1,15 @@
+{
+  "stdout": [
+    {
+      "kind": "regex",
+      "pattern": "run at \\d+ pid \\d+",
+      "replace": "run at <time> pid <pid>",
+      "reason": "The banner's timestamp and process id differ on every run; neither is part of the requirement."
+    },
+    {
+      "kind": "float-digits",
+      "digits": 4,
+      "reason": "The legacy build prints the mean with six decimals and the port with four; REQ-WS-3 asks for agreement to four decimal places."
+    }
+  ]
+}

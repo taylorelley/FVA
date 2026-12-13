@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "decisions": [
+    {
+      "gap": "cycle:src/UriCommon,src/UriNormalize",
+      "action": "merge",
+      "name": "src/UriCore",
+      "rationale": "Common and Normalize call each other; port them as one module."
+    },
+    {
+      "gap": "indirect:c:@F@uriEmulateCalloc",
+      "targets": [],
+      "rationale": "memory->malloc reaches the caller-supplied allocator, which stays outside the port."
+    },
+    {
+      "gap": "unknown:c:@F@uriParseIpFourAddressA",
+      "external": true,
+      "rationale": "UriIp4.c is not in this build; the port keeps calling the C implementation."
+    }
+  ]
+}

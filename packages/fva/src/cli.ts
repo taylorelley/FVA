@@ -11,7 +11,7 @@ import { loadConfig, DEFAULT_CONFIG } from "./config.js";
 import { CliGate, LedgerGate } from "./gates.js";
 import { Ledger } from "./ledger.js";
 import { setupModel, setupFauxModel } from "./model.js";
-import { proveProject } from "./loop.js";
+import { proveProject, type IdentifiedModel } from "./loop.js";
 import { prCheckMain } from "./prcheck.js";
 import {
   Depth,
@@ -23,7 +23,25 @@ import {
   Candidate,
 } from "./assess.js";
 import { locateDaikon, runDaikonC, cFrontendStatus } from "./daikon.js";
-import { readCandidates, writeCandidates, decideCandidate } from "./review.js";
+import { readCandidates, updateCandidates, decideCandidate } from "./review.js";
+import { runDiff, queueDivergences, triageDivergence } from "./diff.js";
+import { emitIntentDrafts } from "./intent.js";
+import { supplyChainReview } from "./supplychain.js";
+import {
+  buildGsn,
+  claimApprovalEvidence,
+  evidenceFingerprint,
+  gsnSvg,
+  loadContext,
+  loadProfile,
+  matrix,
+  matrixCsv,
+  matrixMarkdown,
+  recordClaimApproval,
+} from "./assurance.js";
+import { fileURLToPath } from "node:url";
+import { planPortMain } from "./planport.js";
+import { shimCommand } from "./shim.js";
 
 const USAGE = `fva: the Formal Verification Agent harness
 
@@ -35,9 +53,22 @@ Usage:
   fva approvals [--root <dir>] [--json]
   fva pr-check --config <dir> --base-dir <dir> [--json]
   fva assess --target <dir> --depth quick|standard|deep [--entry <fn>]...
-             [--include <args>] [--root <dir>] [--json]
+             [--include <args>] [--emit-intent <dir>] [--diff-run <file>]...
+             [--root <dir>] [--json]
+  fva emit-intent --out <dir> [--diff-run <file>]... [--root <dir>]
   fva review [--root <dir>] [--json]
-  fva review <CAND-ID> --promote|--reject|--suspicious [--root <dir>]
+  fva review <CAND-ID> --promote|--reject|--suspicious [--reason <text>] [--root <dir>]
+  fva review <DIV-ID> --port-bug|--keep-legacy|--fix-legacy [--note <text>]
+  fva diff --diff <dir> [--root <dir>] [--json]
+  fva supply-chain [--project <dir>] [--root <dir>] [--json]
+  fva assurance matrix --bundle <dir> --profile <id>... [--out <dir>] [--root <dir>]
+  fva assurance gsn --bundle <dir> [--out <dir>] [--root <dir>]
+  fva assurance approve <claim-id> --bundle <dir> --by <name> [--approval <APR-ID>] [--root <dir>]
+  fva plan-port --graph <trace.json> [--group dir|tu|map] [--map <file>]
+                [--resolve <file>] [--build <name>] [--source-root <dir>]
+                --out <plan.md> [--json]
+  fva shim --header <h> --module <name> --out <dir> [--free <fn>]... [--value <fn>]...
+           [--check] [--json]
   fva --version | --help
 
 --model-stub replays a recorded model (JSON list of assistant messages);
@@ -105,6 +136,12 @@ async function main(): Promise<void> {
       const model = flags["model-stub"]
         ? setupFauxModel(readStub(String(flags["model-stub"])))
         : setupModel(config.model);
+      // Carry the producing instance's identity on the model itself, so
+      // repairs are never attributed to the configured endpoint when a
+      // recorded stub produced them (and vice versa).
+      (model as typeof model & IdentifiedModel).identity = flags["model-stub"]
+        ? { model: "faux-stub", endpoint: "recorded stub (no endpoint)" }
+        : { model: config.model.model, endpoint: config.model.baseUrl };
       // Interactive when a TTY decides approvals live; otherwise the
       // ledger records requests and defaults to No (resumable with
       // `fva approve`).
@@ -243,14 +280,19 @@ async function main(): Promise<void> {
             cflags: typeof flags.include === "string" ? flags.include.split(" ").filter((x) => x.startsWith("-I")) : [],
           });
           if (res.ran && res.invariants.length) {
-            const existing = readCandidates(root);
-            const fresh = daikonCandidates(res.invariants, res.evidence, existing.length + 1);
-            writeCandidates(root, [...existing, ...fresh]);
+            updateCandidates(root, (existing) => {
+              const fresh = daikonCandidates(res.invariants, res.evidence, existing.length + 1);
+              existing.push(...fresh);
+            });
             map.notes.push(res.evidence);
           } else {
             map.notes.push(`Daikon C pipeline: ${res.evidence}`);
           }
         }
+      }
+      if (typeof flags["emit-intent"] === "string") {
+        const written = emitIntentDrafts(root, flags["emit-intent"], { diffRuns: readDiffRuns() });
+        map.notes.push(`draft intent files (candidates only, nothing locked): ${written.length} written under ${flags["emit-intent"]}`);
       }
       if (flags.json) {
         console.log(JSON.stringify(map, null, 2));
@@ -258,6 +300,123 @@ async function main(): Promise<void> {
         console.log(`trust map: ${map.rows.length} rows written to .fva/assess/trustmap.json`);
         for (const n of map.notes) console.log(`note: ${n}`);
       }
+      return;
+    }
+    case "supply-chain": {
+      const project = typeof flags.project === "string" ? flags.project : root;
+      const report = supplyChainReview(project, root);
+      if (flags.json) {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        for (const t of report.tools) console.log(`${t.tool}: ${t.ran ? "ran" : "NOT RUN"} (${t.detail})`);
+        for (const f of report.findings) {
+          const ex = f.exception ? (f.exception.reviewed_by ? ` [exception reviewed by ${f.exception.reviewed_by}]` : " [exception awaiting review]") : "";
+          console.log(`  ${f.tool} ${f.severity} ${f.id}${f.package ? ` ${f.package}` : ""}: ${f.message.slice(0, 160)}${ex}`);
+        }
+        const open = report.findings.filter((f) => f.severity !== "warning" && !f.exception?.reviewed_by).length;
+        console.log(`supply chain: ${report.findings.length} finding(s), ${open} blocking (warnings listed only); written to .fva/supply-chain.json`);
+      }
+      return;
+    }
+    case "assurance": {
+      const pos = typeof flags._positional === "string" ? String(flags._positional).split(/\s+/) : [];
+      const sub = pos[0];
+      const bundle = typeof flags.bundle === "string" ? flags.bundle : null;
+      if (!bundle) throw new Error("assurance needs --bundle <evidence bundle dir> (fva-mcp export)");
+      const ctx = loadContext(bundle, root);
+      const out = typeof flags.out === "string" ? flags.out : join(root, ".fva", "assurance");
+      mkdirSync(out, { recursive: true });
+      if (sub === "matrix") {
+        const ids = collectRepeated("--profile");
+        if (!ids.length) throw new Error("assurance matrix needs --profile <id> (one or more)");
+        const dir = typeof flags.profiles === "string" ? flags.profiles : defaultProfilesDir();
+        for (const id of ids) {
+          const prof = loadProfile(dir, id);
+          const rows = matrix(ctx, prof);
+          writeFileSync(join(out, `matrix-${id}.md`), matrixMarkdown(prof, rows));
+          writeFileSync(join(out, `matrix-${id}.csv`), matrixCsv(prof, rows));
+          writeFileSync(join(out, `matrix-${id}.json`), JSON.stringify({ profile: prof.id, title: prof.title, note: prof.note, rows }, null, 2) + "\n");
+          const n = (st: string) => rows.filter((r) => r.status === st).length;
+          console.log(`${id}: ${n("met")} met, ${n("open")} open, ${n("n/a")} n/a -> ${join(out, `matrix-${id}.md`)} (+ .csv, .json)`);
+        }
+        return;
+      }
+      if (sub === "gsn") {
+        const gsn = buildGsn(ctx);
+        writeFileSync(join(out, "gsn.json"), JSON.stringify(gsn, null, 2) + "\n");
+        writeFileSync(join(out, "gsn.svg"), gsnSvg(gsn));
+        const goals = gsn.nodes.filter((x) => x.type === "goal");
+        const n = (st: string) => goals.filter((g) => g.status === st).length;
+        console.log(`assurance case: ${goals.length} claims (${n("developed")} developed, ${n("stale")} stale, ${n("undeveloped")} undeveloped) -> ${join(out, "gsn.json")}, gsn.svg`);
+        return;
+      }
+      if (sub === "approve") {
+        const claim = pos[1];
+        const by = typeof flags.by === "string" ? flags.by : null;
+        if (!claim || !by) throw new Error("assurance approve needs <claim-id> and --by <name>");
+        // Approving a claim is a human gate, default no: the first run
+        // raises the request; after `fva approve APR-n --yes`, re-run with
+        // --approval APR-n to record it.
+        const ledger = new Ledger(root, root);
+        const prior = typeof flags.approval === "string" ? flags.approval : null;
+        const priorReq = prior ? ledger.approvals.find((a) => a.id === prior) : undefined;
+        // Each request is bound to the evidence fingerprint it covers:
+        // a decision for bundle A must not record approval on bundle B.
+        // Unchanged evidence may reuse the request; changed evidence
+        // requires a fresh decision.
+        const currentFp = evidenceFingerprint(Object.fromEntries(claimApprovalEvidence(ctx, claim).map((e) => [e.path, e.sha256])));
+        const bound = priorReq?.detail.match(/evidence-sha256:([0-9a-f]{64})/)?.[1];
+        const freshRequest = (why: string) => {
+          const req = ledger.requestApproval("approve_claim", `${claim}: approve on current evidence in ${bundle} (by ${by}) evidence-sha256:${currentFp}`);
+          console.log(`${claim}: ${why} (default no). Decide with 'fva approve ${req.id} --yes', then re-run with --approval ${req.id}`);
+        };
+        if (!priorReq || priorReq.action !== "approve_claim" || !priorReq.detail.startsWith(`${claim}:`) || ledger.approvalDecision(priorReq.id) !== "yes") {
+          freshRequest("not approved yet");
+          return;
+        }
+        if (bound !== currentFp) {
+          freshRequest("evidence changed since that decision; a fresh decision is required");
+          return;
+        }
+        try {
+          const a = recordClaimApproval(root, ctx, claim, by, { expectedEvidenceFingerprint: currentFp });
+          console.log(`${claim}: approved by ${a.approved_by} on ${Object.keys(a.evidence).join(", ")}`);
+        } catch (e) {
+          if (e instanceof Error && /evidence changed/.test(e.message)) {
+            freshRequest("evidence changed since that decision; a fresh decision is required");
+            return;
+          }
+          throw e;
+        }
+        return;
+      }
+      throw new Error("assurance needs matrix, gsn or approve");
+    }
+    case "emit-intent": {
+      const out = typeof flags.out === "string" ? flags.out : null;
+      if (!out) throw new Error("emit-intent needs --out <dir>");
+      const written = emitIntentDrafts(root, out, { diffRuns: readDiffRuns() });
+      for (const w of written) console.log(`wrote ${w} (draft: candidates only)`);
+      if (!written.length) console.log("(no candidates: run fva assess first)");
+      return;
+    }
+    case "diff": {
+      const diffDir = typeof flags.diff === "string" ? flags.diff : null;
+      if (!diffDir) throw new Error("diff needs --diff <dir> (holding diff.json, the corpus and the locked normalisers)");
+      const config = loadConfig(root);
+      const run = runDiff(process.env.FVA_MCP_BIN ?? config.fvaMcp, diffDir);
+      const queued = queueDivergences(root, run, diffDir);
+      if (flags.json) {
+        console.log(JSON.stringify({ run, queued }, null, 2));
+      } else {
+        const s = run.summary;
+        console.log(`fva diff ${run.run_id ?? ""}: ${s.equal} equal, ${s.diverged} diverged, ${s.oracle_failed} oracle-failed (evidence label: tested)`);
+        for (const q of queued) console.log(`  queued ${q.id}: ${q.statement}\n    replay: ${q.replay}`);
+        if (run.citation) console.log(`cite as: ${run.citation}`);
+      }
+      // exitCode + return (not process.exit): stdout may still be flushing
+      // a large diff JSON report through a pipe.
+      process.exitCode = diffAllEqual(run) ? 0 : 1;
       return;
     }
     case "review": {
@@ -277,6 +436,12 @@ async function main(): Promise<void> {
         return;
       }
       const id = pos[0];
+      const triage = flags["port-bug"] ? "port-bug" : flags["keep-legacy"] ? "keep-legacy" : flags["fix-legacy"] ? "fix-legacy" : null;
+      if (triage) {
+        const c = triageDivergence(root, id, triage, typeof flags.note === "string" ? flags.note : "");
+        console.log(`${id}: ${triage}${c.changeRequest ? ` (change request ${c.changeRequest} raised)` : ""}`);
+        return;
+      }
       const decision = flags.promote ? "promoted" : flags.reject ? "rejected" : flags.suspicious ? "suspicious" : null;
       if (!decision) throw new Error(`review ${id} needs --promote, --reject or --suspicious`);
       // Promotion into a spec proposal is a human-gated action; the CLI
@@ -291,13 +456,51 @@ async function main(): Promise<void> {
           return;
         }
       }
-      decideCandidate(root, id, decision);
+      if (decision === "rejected" && typeof flags.reason !== "string") {
+        throw new Error(`review ${id} --reject needs --reason <text>: a rejection records why`);
+      }
+      decideCandidate(root, id, decision, typeof flags.reason === "string" ? flags.reason : undefined);
       console.log(`${id}: ${decision}`);
+      return;
+    }
+    case "plan-port": {
+      planPortMain(flags);
+      return;
+    }
+    case "shim": {
+      // Strangler glue (issue #7): C ABI shim crate for one module.
+      process.exitCode = shimCommand(process.argv.slice(2));
       return;
     }
     default:
       throw new Error(`unknown command ${command || "(none)"}\n\n${USAGE}`);
   }
+}
+
+function diffAllEqual(run: { summary: { diverged: number; oracle_failed: number } }): boolean {
+  return run.summary.diverged === 0 && run.summary.oracle_failed === 0;
+}
+
+function collectRepeated(flag: string): string[] {
+  const out: string[] = [];
+  const argv = process.argv;
+  for (let i = 0; i < argv.length - 1; i++) if (argv[i] === flag) out.push(argv[i + 1]);
+  return out;
+}
+
+/** profiles/ at the repository root (packages/fva/dist -> ../../../profiles). */
+function defaultProfilesDir(): string {
+  return process.env.FVA_PROFILES ?? join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "..", "profiles");
+}
+
+/** Every --diff-run <file> (fva diff run records) for intent links. */
+function readDiffRuns(): Array<{ run_id?: string; cases: [] }> {
+  const out = [];
+  const argv = process.argv;
+  for (let i = 0; i < argv.length - 1; i++) {
+    if (argv[i] === "--diff-run") out.push(JSON.parse(readFileSync(argv[i + 1], "utf-8")));
+  }
+  return out;
 }
 
 function collectEntries(flags: Record<string, string | boolean>): string[] {

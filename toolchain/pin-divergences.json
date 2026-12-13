@@ -1,0 +1,23 @@
+{
+  "$comment": "Declared pin divergences between FVA and the other two repos (issue #4). scripts/check-pins.py fails on any divergence not listed here, and on any entry whose ours/theirs no longer match what it observes. reviewed_by stays null until a person reviews the entry; null entries are reported as OPEN, and --strict fails on them.",
+  "divergences": [
+    {
+      "key": "RUST_WORKSPACE_VERSION",
+      "source": "toolkit",
+      "ours": "1.100.1",
+      "theirs": "1.99.1",
+      "reason": "Both pins name the compiler that builds each repo's own tools (fva-mcp; the safety CLI), not the code under verification: Verus pins its own toolchain, which matches the toolkit's. Aligning needs either FVA on 1.99.1 or a toolkit bump.",
+      "tracking": "taylorelley/FVA#4",
+      "reviewed_by": null
+    },
+    {
+      "key": "FRAMA_C_VERSION",
+      "source": "toolkit",
+      "ours": "33.0",
+      "theirs": "25.0-beta",
+      "reason": "The toolkit runs Eva/WP under the Debian Frama-C 25 package; FVA and open-pdd use 33.0. Eva and WP verdicts can differ between these versions, so toolkit results must not be mixed with FVA's until fva assess uses the toolkit's Eva runner on one pinned Frama-C.",
+      "tracking": "taylorelley/FVA#3, taylorelley/safety-analysis-toolkit#11",
+      "reviewed_by": null
+    }
+  ]
+}

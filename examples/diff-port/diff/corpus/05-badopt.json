@@ -1,0 +1,1 @@
+{"id": "bad-option", "requirement": "REQ-WS-5", "source": "scenario", "args": ["-x"], "stdin": "", "exercises": ["main"]}

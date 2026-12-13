@@ -63,4 +63,41 @@ export interface FVAProverResult {
     summary?: string;
     [k: string]: unknown;
   }[];
+  /**
+   * Present when the result came from a differential run (fva diff, issue #2). The obligation decided is narrow: 'the candidate's normalised output equals the oracle's on this one case'. A requirement backed only by such results carries the evidence label 'tested', never 'proved'.
+   */
+  differential?: {
+    /**
+     * Corpus case identifier.
+     */
+    case_id: string;
+    /**
+     * Requirement ID the case is linked to, when the corpus names one.
+     */
+    requirement?: string;
+    /**
+     * equal: normalised outputs match (verdict proved for this case only). diverged: they differ (verdict failed; counterexample carries the minimal diff). oracle-failed: the legacy oracle could not produce a reference (verdict unknown).
+     */
+    outcome: "equal" | "diverged" | "oracle-failed";
+    /**
+     * The requirement-level evidence label this result supports. Always 'tested'.
+     */
+    evidence_label: "tested";
+    /**
+     * Name of the oracle target (the legacy behaviour).
+     */
+    oracle: string;
+    /**
+     * Name of the candidate target (the new code).
+     */
+    candidate: string;
+    /**
+     * SHA-256 of the locked normalisers file applied before comparison. Each normaliser is also listed in assumptions.
+     */
+    normalisers_sha256: string;
+    /**
+     * Command that re-runs this one case.
+     */
+    replay: string;
+  };
 }

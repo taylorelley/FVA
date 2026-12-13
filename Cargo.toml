@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/fva-schema", "crates/fva-mcp"]
+# Standalone example crates, built by their own tests and CI steps.
+exclude = ["examples/strangler-c/tokenizer-shim"]
 
 [workspace.package]
 edition = "2021"

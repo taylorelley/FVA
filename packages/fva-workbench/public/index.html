@@ -15,6 +15,7 @@
     <button id="nav-board" class="nav-btn" aria-pressed="false">Obligation board</button>
     <button id="nav-queue" class="nav-btn" aria-pressed="false">Review queue</button>
     <button id="nav-assumptions" class="nav-btn" aria-pressed="false">Assumption register</button>
+    <button id="nav-assurance" class="nav-btn" aria-pressed="false">Assurance</button>
   </nav>
 </header>
 <main id="main" aria-live="polite">
@@ -42,6 +43,21 @@
     <p class="hint">An assumption without an accepted approval is pending; proofs that depend on it cannot show as Proved.</p>
     <table id="assumptions">
       <thead><tr><th scope="col">Assumption</th><th scope="col">State</th><th scope="col">Accepted</th><th scope="col">Depends on</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+  <section id="view-assurance" aria-labelledby="nav-assurance" hidden>
+    <h2>Assurance</h2>
+    <p class="hint">Views of the evidence, not compliance claims. Every claim is a draft until a named person approves it; changed evidence makes it stale.</p>
+    <h3>Assurance case (GSN)</h3>
+    <ul id="claims" aria-label="Claims"></ul>
+    <figure><img id="gsn-svg" alt="Assurance case diagram; the claim list above carries the same information" /></figure>
+    <h3>Compliance matrices</h3>
+    <div id="matrices"></div>
+    <h3>Dependency review</h3>
+    <ul id="supply-tools" aria-label="Dependency review tools"></ul>
+    <table id="supply">
+      <thead><tr><th scope="col">Finding</th><th scope="col">State</th><th scope="col">Detail</th></tr></thead>
       <tbody></tbody>
     </table>
   </section>

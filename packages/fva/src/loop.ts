@@ -14,10 +14,75 @@ import { Budget, BudgetExceeded } from "./budget.js";
 import { raiseChangeRequest } from "./changeRequests.js";
 import { HarnessConfig } from "./config.js";
 import { HumanGate } from "./gates.js";
-import { Ledger, Obligation } from "./ledger.js";
+import { Ledger, Obligation, RepairProposal } from "./ledger.js";
 import { HarnessModel } from "./model.js";
 import { proposeRepair } from "./repair.js";
 import { triage } from "./triage.js";
+
+/** A HarnessModel may carry the identity of whoever produced its output
+ *  (setupModel: the configured endpoint; the faux stub: flagged via
+ *  `faux`). The repair audit trail must name the producing instance. */
+export interface IdentifiedModel {
+  identity?: { model: string; endpoint: string };
+}
+
+/** Identity to record for a repair proposal: the producing model's own
+ *  identity when it carries one, an explicit stub identity for scripted
+ *  (faux) responses, otherwise the configured model/endpoint. */
+export function repairIdentity(
+  model: HarnessModel & IdentifiedModel,
+  configured: { model: string; endpoint: string },
+): { model: string; endpoint: string } {
+  if (model.identity) return model.identity;
+  if (model.faux) return { model: "faux-stub", endpoint: "recorded stub (no endpoint)" };
+  return configured;
+}
+
+/** Marker persisted on a pending repair while its patch is being applied
+ *  (written before the patch lands, cleared once the applied-change
+ *  record is durable). Its presence after a crash means the application
+ *  outcome is unknown until reconciled. */
+export interface ApplyingMarker {
+  approval: string;
+  startedAt: string;
+}
+
+type RepairWithApplying = RepairProposal & { applying?: ApplyingMarker };
+
+/** Reconcile repairs whose application was interrupted (crash between
+ *  applying the patch and persisting the applied-change record). For
+ *  each in-progress marker: when the linked approval was granted AND
+ *  `isApplied` confirms the patch landed (gate/check state), reconstruct
+ *  the approval-linked completion record; otherwise discard the marker
+ *  without a completed record (refused/failed applications never create
+ *  one). Returns the repair ids confirmed applied. Runs before any
+ *  obligation is marked proved in proveProject. */
+export function reconcileInterruptedRepairs(ledger: Ledger, isApplied: (ob: Obligation) => boolean): string[] {
+  const done: string[] = [];
+  for (const ob of Object.values(ledger.obligations)) {
+    const pending = ob.pendingRepair as RepairWithApplying | undefined;
+    if (!pending?.applying) continue;
+    const approval = ledger.approvals.find((a) => a.id === pending.applying!.approval);
+    const applied = approval?.decision === "yes" && approval.decidedAt !== undefined && isApplied(ob);
+    if (applied) {
+      if (!ledger.changes.some((c) => c.repair === pending.id)) {
+        ledger.recordChange({
+          repair: pending.id,
+          obligation: ob.id,
+          approval: pending.applying.approval,
+          proposedBy: pending.proposedBy,
+          appliedAt: new Date().toISOString(),
+        });
+      }
+      done.push(pending.id);
+      ob.pendingRepair = undefined;
+    } else {
+      delete pending.applying;
+    }
+    ledger.save(`reconcile interrupted application ${pending.id}: ${applied ? "applied" : "not applied"}`);
+  }
+  return done;
+}
 
 export interface ProveOptions {
   /** Project root: holds .fva/ (ledger, secret) and docs/change-requests. */
@@ -56,17 +121,29 @@ export async function proveProject(opts: ProveOptions): Promise<ProveResult> {
   const appliedRepairs: string[] = [];
   const changeRequests: string[] = [];
   // The model is wrapped so every call is budget-checked and recorded.
-  const model: HarnessModel = {
+  const model: HarnessModel & IdentifiedModel = {
     async ask(system, user) {
       budget.check();
       budget.recordModelCall();
       return opts.model.ask(system, user);
     },
     faux: opts.model.faux,
+    identity: (opts.model as HarnessModel & IdentifiedModel).identity,
   };
   const maxRounds = opts.maxRepairRounds ?? 3;
 
-  let report = runCheck(opts);
+  // Reconcile any interrupted application BEFORE the first check can mark
+  // an obligation proved: an applied-but-unrecorded repair gets its
+  // approval-linked audit record reconstructed here.
+  let checkReport: CheckReport | undefined;
+  const reconciled = reconcileInterruptedRepairs(ledger, (ob) => {
+    checkReport ??= runCheck(opts);
+    const gate = ob.id.startsWith("gate:") ? ob.id.slice("gate:".length) : ob.id;
+    return checkReport.gates.some((g) => g.gate === gate && g.status === "pass");
+  });
+  appliedRepairs.push(...reconciled);
+
+  let report = checkReport ?? runCheck(opts);
   syncObligations(ledger, report);
 
   for (const ob of Object.values(ledger.obligations)) {
@@ -120,6 +197,7 @@ export async function proveProject(opts: ProveOptions): Promise<ProveResult> {
         diff: draft.diff,
         rationale: draft.rationale,
         proposedAt: new Date().toISOString(),
+        proposedBy: repairIdentity(opts.model, { model: opts.config.model.model, endpoint: opts.config.model.baseUrl }),
       };
       ledger.save(`repair proposed for ${ob.id}`);
 
@@ -144,9 +222,25 @@ export async function proveProject(opts: ProveOptions): Promise<ProveResult> {
       }
 
       // --- apply through the tool layer, with an issued approval token ---
+      // Persist the in-progress marker BEFORE the patch lands, so a crash
+      // between applying and recording is reconciled on restart instead
+      // of losing the audit record.
+      ob.pendingRepair = {
+        ...ob.pendingRepair,
+        applying: { approval: approval.id, startedAt: new Date().toISOString() },
+      } as RepairWithApplying;
+      ledger.save(`applying repair ${ob.pendingRepair.id} (in progress)`);
       applyRepairWithToken(opts, ledger, ob.pendingRepair);
+      ledger.recordChange({
+        repair: ob.pendingRepair.id,
+        obligation: ob.id,
+        approval: approval.id,
+        proposedBy: ob.pendingRepair.proposedBy,
+        appliedAt: new Date().toISOString(),
+      });
       appliedRepairs.push(ob.pendingRepair.id);
       ob.pendingRepair = undefined;
+      ledger.save(`repair ${appliedRepairs[appliedRepairs.length - 1]} applied and recorded`);
 
       // --- reprove ---
       report = runCheck(opts);

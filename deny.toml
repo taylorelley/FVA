@@ -1,0 +1,39 @@
+# cargo-deny policy for the FVA workspace (issue #9: dependency review).
+# Licences: the permissive set present in the dependency tree on
+# 2026-12-13, consistent with ADR-0005's position that FVA ships under
+# Apache-2.0 and links nothing copyleft. LGPL and MPL are deliberately
+# not allowed: a crate that needs them fails the check and needs review.
+# This allow-list is a proposal awaiting review by the licence owner.
+[graph]
+all-features = false
+
+[advisories]
+# Unmaintained or unsound crates are findings, reviewed like any other.
+unmaintained = "workspace"
+yanked = "deny"
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "MIT",
+  "MIT-0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Duplicate versions are reported, not fatal: several come from the
+# typify/jsonschema build-time chain.
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies between the workspace's own unpublished crates.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

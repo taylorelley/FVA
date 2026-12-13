@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "modules": [
+    { "name": "memory", "files": ["src/UriMemory.c"] },
+    { "name": "core", "files": ["src/UriCommon.c", "src/UriNormalize.c"] },
+    { "name": "parse", "files": ["src/UriParse*.c"] },
+    { "name": "recompose", "files": ["src/UriRecompose.c"] }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "oracle": {
+    "name": "test_lib with the legacy C tokenizer",
+    "kind": "local",
+    "command": ["../build/c/test_lib"]
+  },
+  "candidate": {
+    "name": "test_lib with the Rust tokenizer shim",
+    "kind": "local",
+    "command": ["../build/rust/test_lib"]
+  },
+  "corpus": "corpus",
+  "normalisers": "normalisers.json",
+  "timeout_secs": 20
+}

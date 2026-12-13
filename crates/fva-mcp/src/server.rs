@@ -1,7 +1,7 @@
 //! The MCP server: one tool per policy-relevant action.
 //!
-//! Read-only tools: fva_check, fva_prove. Writing tools (fva_lock,
-//! fva_apply_repair, fva_export_evidence) require an approval token issued
+//! Read-only tools: fva_check, fva_prove, fva_diff. Writing tools (fva_lock,
+//! fva_apply_repair, fva_export_evidence, fva_diff_lock) require an approval token issued
 //! by the harness; without a valid token they refuse (BUILD_BRIEF.md §3.7).
 
 use crate::core::Core;
@@ -70,6 +70,49 @@ pub struct ExportInput {
     pub out_dir: String,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DiffInput {
+    /// Directory holding diff.json, the corpus and the locked normalisers.
+    pub diff_dir: String,
+    /// Run only this case (a replay); the run record is not rewritten.
+    #[serde(default)]
+    pub case: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DiffLockInput {
+    /// Directory holding diff.json and the normalisers file.
+    pub diff_dir: String,
+    /// Approval token for action `lock-normalisers` on diff_dir.
+    pub approval_token: String,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct DiffOutput {
+    /// The diff run record: one schema result per case, the summary, the
+    /// run id and (for full runs) the citation an open-pdd receipt uses.
+    pub run: serde_json::Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ToolkitInput {
+    /// The C/C++ project directory the toolkit analyses (its workspace).
+    pub project_dir: String,
+    /// Extra toolkit arguments: for prove, the source file then e.g.
+    /// --engine esbmc --entry main --unwind 8; for coverage,
+    /// --profile/--binary; for rust_import, the bundle path.
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct ToolkitOutput {
+    /// Status, completeness, findings counted by rule (first 200 in the
+    /// toolkit's findings schema), proof properties mapped to FVA results,
+    /// and the citation for receipts.
+    pub summary: serde_json::Value,
+}
+
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct CheckOutput {
     pub report: serde_json::Value,
@@ -123,6 +166,90 @@ impl FvaMcpServer {
         let value = serde_json::to_value(&result)
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         Ok(Json(ProveOutput { result: value }))
+    }
+
+    #[tool(
+        name = "fva_diff",
+        description = "Differential run: every corpus case against the legacy oracle and the candidate, compared after the locked normalisers. Returns one schema result per case (equal / diverged with minimal diff and replay command / oracle-failed). Evidence label: tested. Refuses when the normalisers changed since approval."
+    )]
+    fn diff(
+        &self,
+        Parameters(DiffInput { diff_dir, case }): Parameters<DiffInput>,
+    ) -> Result<Json<DiffOutput>, ErrorData> {
+        let run = crate::diff::run(&PathBuf::from(diff_dir), case.as_deref())
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(Json(DiffOutput { run }))
+    }
+
+    #[tool(
+        name = "fva_diff_lock",
+        description = "Approve and lock the diff normalisers (each one is an assumption). Requires an approval token."
+    )]
+    fn diff_lock(
+        &self,
+        Parameters(DiffLockInput {
+            diff_dir,
+            approval_token,
+        }): Parameters<DiffLockInput>,
+    ) -> Result<Json<MessageOutput>, ErrorData> {
+        let message = crate::diff::lock(&self.core, &PathBuf::from(diff_dir), &approval_token)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(Json(MessageOutput { message }))
+    }
+
+    #[tool(
+        name = "fva_toolkit_scan",
+        description = "safety-analysis-toolkit scan: Clang analysis and MISRA checks (partial mappings, reported as incomplete). Findings in the toolkit's schema. Read-only."
+    )]
+    fn toolkit_scan(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("scan", &project_dir, &args)
+    }
+
+    #[tool(
+        name = "fva_toolkit_trace",
+        description = "safety-analysis-toolkit trace: AST call graph and trace gaps (indirect calls, unresolved edges). Read-only."
+    )]
+    fn toolkit_trace(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("trace", &project_dir, &args)
+    }
+
+    #[tool(
+        name = "fva_toolkit_prove",
+        description = "safety-analysis-toolkit prove (ESBMC for C and C++, or Frama-C): each property mapped to an FVA result with the engine named by its recorded SHA-256. Read-only."
+    )]
+    fn toolkit_prove(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("prove", &project_dir, &args)
+    }
+
+    #[tool(
+        name = "fva_toolkit_coverage",
+        description = "safety-analysis-toolkit coverage import: existing LLVM coverage (MC/DC gaps as findings). Read-only."
+    )]
+    fn toolkit_coverage(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("coverage", &project_dir, &args)
+    }
+
+    #[tool(
+        name = "fva_toolkit_rust_import",
+        description = "safety-analysis-toolkit rust import: record a Rust evidence bundle as a toolkit run. Read-only."
+    )]
+    fn toolkit_rust_import(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("rust-import", &project_dir, &args)
     }
 
     #[tool(
@@ -184,4 +311,17 @@ impl FvaMcpServer {
             .map_err(|e| ErrorData::invalid_params(e, None))?;
         Ok(Json(MessageOutput { message }))
     }
+}
+
+fn toolkit_call(
+    op: &str,
+    project_dir: &str,
+    args: &[String],
+) -> Result<Json<ToolkitOutput>, ErrorData> {
+    let run = crate::toolkit::Toolkit::discover()
+        .run(op, &PathBuf::from(project_dir), args)
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+    Ok(Json(ToolkitOutput {
+        summary: crate::toolkit::summarise(op, &run, 200),
+    }))
 }

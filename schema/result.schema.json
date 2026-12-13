@@ -110,6 +110,60 @@
           }
         }
       }
+    },
+    "differential": {
+      "description": "Present when the result came from a differential run (fva diff, issue #2). The obligation decided is narrow: 'the candidate's normalised output equals the oracle's on this one case'. A requirement backed only by such results carries the evidence label 'tested', never 'proved'.",
+      "type": "object",
+      "required": [
+        "case_id",
+        "outcome",
+        "evidence_label",
+        "oracle",
+        "candidate",
+        "normalisers_sha256",
+        "replay"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {
+          "description": "Corpus case identifier.",
+          "type": "string"
+        },
+        "requirement": {
+          "description": "Requirement ID the case is linked to, when the corpus names one.",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "equal: normalised outputs match (verdict proved for this case only). diverged: they differ (verdict failed; counterexample carries the minimal diff). oracle-failed: the legacy oracle could not produce a reference (verdict unknown).",
+          "enum": [
+            "equal",
+            "diverged",
+            "oracle-failed"
+          ]
+        },
+        "evidence_label": {
+          "description": "The requirement-level evidence label this result supports. Always 'tested'.",
+          "enum": [
+            "tested"
+          ]
+        },
+        "oracle": {
+          "description": "Name of the oracle target (the legacy behaviour).",
+          "type": "string"
+        },
+        "candidate": {
+          "description": "Name of the candidate target (the new code).",
+          "type": "string"
+        },
+        "normalisers_sha256": {
+          "description": "SHA-256 of the locked normalisers file applied before comparison. Each normaliser is also listed in assumptions.",
+          "type": "string"
+        },
+        "replay": {
+          "description": "Command that re-runs this one case.",
+          "type": "string"
+        }
+      }
     }
   }
 }
