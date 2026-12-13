@@ -258,6 +258,11 @@ impl Core {
     ) -> Result<String, String> {
         self.require_approval(token, "export", &out_dir.display().to_string())?;
         std::fs::create_dir_all(out_dir).map_err(|e| format!("cannot create {out_dir:?}: {e}"))?;
+        // open-pdd resolves relative output paths against the config
+        // directory, so hand it an absolute one.
+        let out_dir = &out_dir
+            .canonicalize()
+            .map_err(|e| format!("cannot resolve {out_dir:?}: {e}"))?;
         let cfg = config_dir.display().to_string();
         let out = self.run_open_pdd(
             &[
@@ -298,6 +303,9 @@ impl Core {
             "compare.py",
             "manifest.json",
         ];
+        // The project copy keeps the diff config, never its old results:
+        // replay writes a fresh run there.
+        let _ = std::fs::remove_dir_all(out_dir.join("project/diff/results"));
         if diff_run.is_file() {
             std::fs::create_dir_all(out_dir.join("diff")).map_err(|e| format!("{e}"))?;
             std::fs::copy(&diff_run, out_dir.join("diff/diff-run.json"))
@@ -305,9 +313,21 @@ impl Core {
             contents.push("diff/diff-run.json");
         }
         write_replay_scripts(out_dir)?;
+        // Supply-chain evidence (issue #9): SBOM, SLSA provenance and the
+        // hash of every file, all checked by `fva-mcp replay`.
+        let project_name = config_dir
+            .canonicalize()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "project".into());
+        let hashes = crate::evidence::write_bundle_evidence(config_dir, out_dir, &project_name)?;
+        contents.push(crate::evidence::SBOM_FILE);
+        contents.push(crate::evidence::PROVENANCE_FILE);
         let manifest = serde_json::json!({
             "format": "fva-evidence-bundle",
-            "format_version": 2,
+            "format_version": 3,
+            "hashes": hashes,
+            "provenance_note": "provenance.intoto.json is unsigned (SLSA Build L1 at most)",
             "config": cfg,
             "contents": contents,
             "replay": "sh replay.sh  (re-runs every gate on the bundled project and compares all verdicts; exit 0 = reproduced)",
@@ -349,9 +369,23 @@ impl Core {
         } else {
             bundle.to_path_buf()
         };
-        let sh = dir.join("replay.sh");
+        // Integrity first (issue #9): hashes, provenance subjects and the
+        // SBOM must all check out before any verdict is re-run.
+        let (problems, checked) = crate::evidence::verify_bundle(&dir)?;
+        println!("replay: integrity checked: {}", checked.join(", "));
+        if !problems.is_empty() {
+            for p in &problems {
+                println!("MISMATCH integrity {p}");
+            }
+            println!(
+                "replay: bundle integrity not verified ({} problem(s))",
+                problems.len()
+            );
+            return Ok(1);
+        }
+        // Run from inside the bundle, so the script path is relative to it.
         let out = Command::new("sh")
-            .arg(&sh)
+            .arg("replay.sh")
             .current_dir(&dir)
             .status()
             .map_err(|e| format!("sh replay.sh: {e}"))?;
@@ -470,7 +504,9 @@ if ! command -v "$PDD" >/dev/null 2>&1; then
   echo "replay: open-pdd not found (OPEN_PDD_BIN or PATH; pinned revision recorded in manifest.json)" >&2
   exit 2
 fi
-"$PDD" --config "$HERE/project" check --all --json > "$HERE/replay-report.json"
+# check exits non-zero when a gate fails; the comparison below decides
+# whether that reproduces the bundle, so its status is not fatal here.
+"$PDD" --config "$HERE/project" check --all --json > "$HERE/replay-report.json" || true
 python3 "$HERE/compare.py" "$HERE/replay-report.json" "$HERE/receipt.json"
 # Differential evidence (fva diff): re-run the corpus against both
 # targets and compare every case outcome with the bundled run.

@@ -7,6 +7,7 @@
 
 mod core;
 mod diff;
+mod evidence;
 mod server;
 
 use core::Core;
