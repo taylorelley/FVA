@@ -13,7 +13,7 @@ fn copy_dir(from: &Path, to: &Path) {
     for e in std::fs::read_dir(from).unwrap() {
         let e = e.unwrap();
         let name = e.file_name();
-        if name == "build" || name == "results" || name == "normalisers.lock" {
+        if name == "build" || name == "results" || name == "normalisers.lock" || name == "target" {
             continue;
         }
         let dest = to.join(&name);
@@ -154,4 +154,33 @@ fn a_missing_oracle_is_oracle_failed_never_equal() {
     let run: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(run["summary"]["oracle_failed"], 6);
     assert_eq!(run["summary"]["equal"], 0);
+}
+
+/// Issue #7 acceptance: with one module swapped to Rust behind its
+/// original header, fva diff (C build as oracle, Rust build as
+/// candidate) stays green. No normalisers: the outputs must be identical.
+#[test]
+fn strangler_example_is_equal_in_both_configurations() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/strangler-c");
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("strangler-c");
+    copy_dir(&src, &dir);
+    let _ = std::fs::remove_dir_all(dir.join("tokenizer-shim/target"));
+    for imp in ["c", "rust"] {
+        let st = Command::new("make")
+            .args(["-s", "all", &format!("IMPL_TOKENIZER={imp}")])
+            .current_dir(&dir)
+            .status()
+            .expect("make, cc and cargo are required for the strangler e2e test");
+        assert!(
+            st.success(),
+            "building strangler-c with IMPL_TOKENIZER={imp} failed"
+        );
+    }
+    lock(&dir);
+    let out = mcp(&dir, &["diff", "--config", "diff", "--json"]);
+    let run: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(run["summary"]["equal"], 1, "{run}");
+    assert_eq!(out.status.code(), Some(0));
 }
