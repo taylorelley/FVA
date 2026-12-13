@@ -19,6 +19,10 @@ export interface WorkbenchData {
   ledger: unknown;
   receipt: unknown;
   results: Record<string, unknown>;
+  /** fva assurance output (issue #8): the GSN argument and matrices. */
+  assurance: { gsn: unknown; matrices: unknown[] };
+  /** fva supply-chain output (issue #9). */
+  supplyChain: unknown;
 }
 
 /** Read the workbench data for a project root; missing pieces are empty,
@@ -47,7 +51,23 @@ export function readWorkbenchData(root: string): WorkbenchData {
     ledger: readJson(join(fva, "ledger", "state.json")),
     receipt: readJson(join(root, "receipt.json")) ?? readJson(join(root, ".fva", "receipt.json")),
     results,
+    assurance: {
+      gsn: readJson(join(fva, "assurance", "gsn.json")),
+      matrices: listJson(join(fva, "assurance"), /^matrix-.*\.json$/).map((f) => readJson(f)).filter(Boolean),
+    },
+    supplyChain: readJson(join(fva, "supply-chain.json")),
   };
+}
+
+function listJson(dir: string, re: RegExp): string[] {
+  try {
+    return readdirSync(dir)
+      .filter((f) => re.test(f))
+      .sort()
+      .map((f) => join(dir, f));
+  } catch {
+    return [];
+  }
 }
 
 const MIME: Record<string, string> = {
@@ -73,6 +93,13 @@ export function createWorkbenchServer(root: string) {
       const data = readWorkbenchData(root);
       const key = url.slice("/api/".length) as "trustmap" | "candidates" | "ledger";
       send(200, "application/json; charset=utf-8", JSON.stringify(data[key]));
+      return;
+    }
+    if (url === "/api/gsn.svg") {
+      // A fixed path under the project's .fva directory: never user-chosen.
+      const svg = join(root, ".fva", "assurance", "gsn.svg");
+      if (existsSync(svg)) send(200, MIME[".svg"], readFileSync(svg));
+      else send(404, "text/plain", "no assurance case yet: run fva assurance gsn");
       return;
     }
     // Static UI.

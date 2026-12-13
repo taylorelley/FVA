@@ -216,3 +216,50 @@ export function treemapLayout(
   }
   return tiles;
 }
+
+/** Assurance case summary (issue #8): claims by status. Undeveloped is the
+ *  honest default; stale means evidence changed after approval. */
+export interface GsnNodeView {
+  id: string;
+  type: string;
+  text: string;
+  status?: "developed" | "undeveloped" | "stale";
+  approvedBy?: string;
+}
+
+export function assuranceClaims(gsn: { nodes: GsnNodeView[] } | null): Array<{ id: string; text: string; state: string; label: string }> {
+  if (!gsn) return [];
+  return gsn.nodes
+    .filter((n) => n.type === "goal")
+    .map((n) => {
+      const state = n.status ?? "undeveloped";
+      const label =
+        state === "developed" ? `approved by ${n.approvedBy ?? "?"}` : state === "stale" ? "evidence changed since approval: re-approve" : "draft: not approved";
+      return { id: n.id, text: n.text, state, label };
+    })
+    .sort((a, b) => (a.state === "stale" ? -1 : 0) - (b.state === "stale" ? -1 : 0) || a.id.localeCompare(b.id));
+}
+
+/** Supply-chain findings for display, blocking ones first (issue #9). */
+export interface SupplyFinding {
+  tool: string;
+  id: string;
+  package?: string;
+  severity?: string;
+  message: string;
+  exception?: { reason: string; reviewed_by?: string | null };
+}
+
+export function supplyChainRows(report: { tools: Array<{ tool: string; ran: boolean; detail: string }>; findings: SupplyFinding[] } | null): {
+  tools: Array<{ tool: string; state: string }>;
+  rows: Array<SupplyFinding & { state: "blocking" | "accepted" | "awaiting review" | "warning" }>;
+} {
+  if (!report) return { tools: [], rows: [] };
+  const state = (f: SupplyFinding) =>
+    f.exception?.reviewed_by ? ("accepted" as const) : f.exception ? ("awaiting review" as const) : f.severity === "warning" ? ("warning" as const) : ("blocking" as const);
+  const order = { blocking: 0, "awaiting review": 1, accepted: 2, warning: 3 };
+  return {
+    tools: report.tools.map((t) => ({ tool: t.tool, state: t.ran ? `ran (${t.detail})` : `NOT RUN: ${t.detail}` })),
+    rows: report.findings.map((f) => ({ ...f, state: state(f) })).sort((a, b) => order[a.state] - order[b.state] || a.id.localeCompare(b.id)),
+  };
+}

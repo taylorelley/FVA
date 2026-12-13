@@ -151,6 +151,15 @@ function renderAssumptions(data) {
   // Assumptions surface from ledger approvals and (future) result rows;
   // pending is the honest default.
   const rows = approvals.filter((a) => a.action === "accept_assumption" || a.action === "promote_candidate");
+  // Supply-chain exceptions are assumptions too (issue #9).
+  for (const f of data.supplyChain?.findings ?? []) {
+    if (!f.exception) continue;
+    rows.push({
+      detail: `${f.tool} ${f.id}${f.package ? ` (${f.package})` : ""}: ${f.exception.reason}`,
+      decision: f.exception.reviewed_by ? "yes" : undefined,
+      decidedAt: f.exception.reviewed_by ? `reviewed by ${f.exception.reviewed_by}` : undefined,
+    });
+  }
   if (!rows.length) {
     tbody.appendChild(el("tr", {}, [el("td", { colspan: "4", text: "No assumption approvals recorded yet." })]));
     return;
@@ -166,11 +175,62 @@ function renderAssumptions(data) {
   }
 }
 
+function renderAssurance(data) {
+  const claims = document.getElementById("claims");
+  claims.textContent = "";
+  const goals = (data.assurance?.gsn?.nodes ?? []).filter((n) => n.type === "goal");
+  if (!goals.length) claims.appendChild(el("li", { text: "No assurance case yet: run `fva assurance gsn --bundle <dir>`." }));
+  const order = { stale: 0, undeveloped: 1, developed: 2 };
+  goals.sort((a, b) => (order[a.status] ?? 1) - (order[b.status] ?? 1) || a.id.localeCompare(b.id));
+  for (const g of goals) {
+    const st = g.status ?? "undeveloped";
+    const label = st === "developed" ? `approved by ${g.approvedBy ?? "?"}` : st === "stale" ? "STALE: evidence changed since approval" : "draft: not approved";
+    // Claim states are not verdicts: shown as text, never with verdict badges.
+    claims.appendChild(el("li", {}, [el("strong", { text: `[${st}] ` }), el("span", { text: `${g.id}: ${g.text} (${label})` })]));
+  }
+  const img = document.getElementById("gsn-svg");
+  if (goals.length) img.src = `/api/gsn.svg?t=${Date.now()}`;
+  else img.removeAttribute("src");
+
+  const mats = document.getElementById("matrices");
+  mats.textContent = "";
+  for (const m of data.assurance?.matrices ?? []) {
+    const rows = m.rows.map((r) =>
+      el("tr", {}, [
+        el("th", { scope: "row", text: `${r.objective} ${r.title}` }),
+        el("td", { text: r.status }),
+        el("td", { text: r.status === "n/a" ? `n/a: ${r.reason}` : r.results.map((x) => `${x.ok ? "✓" : "✗"} ${x.selector}: ${x.detail}`).join(" · ") }),
+      ]),
+    );
+    mats.appendChild(el("details", {}, [
+      el("summary", { text: `${m.title}: ${m.rows.filter((r) => r.status === "met").length} met, ${m.rows.filter((r) => r.status === "open").length} open` }),
+      el("p", { class: "hint", text: m.note }),
+      el("table", {}, [el("tbody", {}, rows)]),
+    ]));
+  }
+  if (!(data.assurance?.matrices ?? []).length) mats.appendChild(el("p", { text: "No matrices yet: run `fva assurance matrix --bundle <dir> --profile <id>`." }));
+
+  const tools = document.getElementById("supply-tools");
+  tools.textContent = "";
+  for (const t of data.supplyChain?.tools ?? []) tools.appendChild(el("li", { text: `${t.tool}: ${t.ran ? "ran" : "NOT RUN"} (${t.detail})` }));
+  const tbody = document.querySelector("#supply tbody");
+  tbody.textContent = "";
+  for (const f of data.supplyChain?.findings ?? []) {
+    const st = f.exception?.reviewed_by ? "accepted" : f.exception ? "awaiting review" : f.severity === "warning" ? "warning" : "blocking";
+    tbody.appendChild(el("tr", {}, [
+      el("td", { text: `${f.tool} ${f.id}${f.package ? ` ${f.package}` : ""}` }),
+      el("td", { text: st }),
+      el("td", { text: f.message }),
+    ]));
+  }
+}
+
 const VIEWS = {
   trustmap: { render: renderTrustMap, nav: "nav-trustmap", view: "view-trustmap" },
   board: { render: renderBoard, nav: "nav-board", view: "view-board" },
   queue: { render: renderQueue, nav: "nav-queue", view: "view-queue" },
   assumptions: { render: renderAssumptions, nav: "nav-assumptions", view: "view-assumptions" },
+  assurance: { render: renderAssurance, nav: "nav-assurance", view: "view-assurance" },
 };
 
 let current = "trustmap";

@@ -120,6 +120,7 @@ export async function proveProject(opts: ProveOptions): Promise<ProveResult> {
         diff: draft.diff,
         rationale: draft.rationale,
         proposedAt: new Date().toISOString(),
+        proposedBy: { model: opts.config.model.model, endpoint: opts.config.model.baseUrl },
       };
       ledger.save(`repair proposed for ${ob.id}`);
 
@@ -145,6 +146,13 @@ export async function proveProject(opts: ProveOptions): Promise<ProveResult> {
 
       // --- apply through the tool layer, with an issued approval token ---
       applyRepairWithToken(opts, ledger, ob.pendingRepair);
+      ledger.recordChange({
+        repair: ob.pendingRepair.id,
+        obligation: ob.id,
+        approval: approval.id,
+        proposedBy: ob.pendingRepair.proposedBy,
+        appliedAt: new Date().toISOString(),
+      });
       appliedRepairs.push(ob.pendingRepair.id);
       ob.pendingRepair = undefined;
 

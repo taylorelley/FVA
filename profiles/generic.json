@@ -1,0 +1,93 @@
+{
+  "id": "generic",
+  "title": "Generic FVA assurance",
+  "standard": "none (FVA's own gate set)",
+  "note": "Objective identifiers with our own short summaries; no standard text is reproduced. Every statement of what the standard requires is our reading and is marked [verify] until checked against the purchased or published text. A matrix built from this profile is a view of the evidence, not a compliance claim.",
+  "objectives": [
+    {
+      "id": "GEN-1",
+      "title": "Requirements traced",
+      "summary": "Every requirement has one evidence label and its links hold. [verify]",
+      "evidence": [
+        "gate:trace",
+        "requirements:labelled"
+      ]
+    },
+    {
+      "id": "GEN-2",
+      "title": "Specs locked",
+      "summary": "Specs and gate configuration match the approved lock. [verify]",
+      "evidence": [
+        "gate:spec-lock"
+      ]
+    },
+    {
+      "id": "GEN-3",
+      "title": "Code bound to specs",
+      "summary": "Public core functions bind only to locked spec clauses. [verify]",
+      "evidence": [
+        "gate:contract"
+      ]
+    },
+    {
+      "id": "GEN-4",
+      "title": "Escape hatches registered",
+      "summary": "Every unchecked assumption has a register entry. [verify]",
+      "evidence": [
+        "gate:escape-hatch",
+        "register:signed-off"
+      ]
+    },
+    {
+      "id": "GEN-5",
+      "title": "Core verified",
+      "summary": "The pinned prover verified the core. [verify]",
+      "evidence": [
+        "gate:verify"
+      ]
+    },
+    {
+      "id": "GEN-6",
+      "title": "Tests pass",
+      "summary": "Tests citing requirements pass. [verify]",
+      "evidence": [
+        "gate:test"
+      ]
+    },
+    {
+      "id": "GEN-7",
+      "title": "Spec strength",
+      "summary": "Planted mutants are killed. [verify]",
+      "evidence": [
+        "gate:mutate"
+      ]
+    },
+    {
+      "id": "GEN-8",
+      "title": "Reproducible",
+      "summary": "The bundle replays under a pinned toolchain. [verify]",
+      "evidence": [
+        "replay:bundle",
+        "toolchain:pinned"
+      ]
+    },
+    {
+      "id": "GEN-9",
+      "title": "Equivalent to legacy (ports)",
+      "summary": "Differential runs against the legacy oracle are clean. Not applicable to greenfield work. [verify]",
+      "evidence": [
+        "diff:clean"
+      ]
+    },
+    {
+      "id": "GEN-10",
+      "title": "Supply chain recorded",
+      "summary": "SBOM, provenance and dependency review are in the bundle. [verify]",
+      "evidence": [
+        "sbom",
+        "provenance",
+        "dependency-review"
+      ]
+    }
+  ]
+}

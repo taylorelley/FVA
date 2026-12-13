@@ -1,0 +1,77 @@
+{
+  "id": "ed-153",
+  "title": "EUROCAE ED-153 view (ANS ground software)",
+  "standard": "EUROCAE ED-153",
+  "note": "Objective identifiers with our own short summaries; no standard text is reproduced. Every statement of what the standard requires is our reading and is marked [verify] until checked against the purchased or published text. A matrix built from this profile is a view of the evidence, not a compliance claim. ED153-* identifiers are FVA's own grouping: map each to the ED-153 objective number from the purchased text.",
+  "objectives": [
+    {
+      "id": "ED153-A",
+      "title": "Software requirements",
+      "summary": "Requirements are defined, reviewed and traceable to the software. [verify]",
+      "evidence": [
+        "requirements:labelled",
+        "gate:trace"
+      ]
+    },
+    {
+      "id": "ED153-B",
+      "title": "Requirements baseline under control",
+      "summary": "Requirements and specs are under configuration management. [verify]",
+      "evidence": [
+        "gate:spec-lock",
+        "toolchain:pinned"
+      ]
+    },
+    {
+      "id": "ED153-C",
+      "title": "Verification of the software",
+      "summary": "The software is verified against its requirements. [verify]",
+      "evidence": [
+        "gate:verify",
+        "gate:test"
+      ]
+    },
+    {
+      "id": "ED153-D",
+      "title": "Verification adequacy",
+      "summary": "Verification is shown to be adequate for the assurance level. [verify]",
+      "evidence": [
+        "gate:mutate"
+      ]
+    },
+    {
+      "id": "ED153-E",
+      "title": "Assumptions and limitations",
+      "summary": "Assumptions are recorded and approved. [verify]",
+      "evidence": [
+        "gate:escape-hatch",
+        "register:signed-off"
+      ]
+    },
+    {
+      "id": "ED153-F",
+      "title": "Reproducible verification evidence",
+      "summary": "Verification evidence can be reproduced. [verify]",
+      "evidence": [
+        "replay:bundle"
+      ]
+    },
+    {
+      "id": "ED153-G",
+      "title": "Changes to existing software",
+      "summary": "For a replacement, behaviour is shown to match the system it replaces. [verify]",
+      "evidence": [
+        "diff:clean"
+      ]
+    },
+    {
+      "id": "ED153-H",
+      "title": "COTS and third-party software",
+      "summary": "Third-party components are identified. [verify]",
+      "evidence": [
+        "sbom",
+        "dependency-review"
+      ]
+    }
+  ]
+}

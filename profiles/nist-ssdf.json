@@ -1,0 +1,96 @@
+{
+  "id": "nist-ssdf",
+  "title": "NIST SP 800-218 (SSDF) v1.1 view",
+  "standard": "NIST SP 800-218 v1.1",
+  "note": "Objective identifiers with our own short summaries; no standard text is reproduced. Every statement of what the standard requires is our reading and is marked [verify] until checked against the purchased or published text. A matrix built from this profile is a view of the evidence, not a compliance claim.",
+  "objectives": [
+    {
+      "id": "PO.1",
+      "title": "Define security requirements",
+      "summary": "Requirements for the software are defined and kept. [verify]",
+      "evidence": [
+        "requirements:labelled"
+      ]
+    },
+    {
+      "id": "PO.3",
+      "title": "Implement supporting toolchains",
+      "summary": "The toolchain is specified, pinned and recorded. [verify]",
+      "evidence": [
+        "toolchain:pinned"
+      ]
+    },
+    {
+      "id": "PO.4",
+      "title": "Criteria for security checks",
+      "summary": "Checks have defined pass criteria and results are recorded. [verify]",
+      "evidence": [
+        "gate:trace",
+        "gate:verify"
+      ]
+    },
+    {
+      "id": "PS.1",
+      "title": "Protect code from tampering",
+      "summary": "Approved artefacts are locked by hash; agent edits need approval. [verify]",
+      "evidence": [
+        "gate:spec-lock",
+        "agent:approval-log"
+      ]
+    },
+    {
+      "id": "PS.2",
+      "title": "Release integrity verification",
+      "summary": "Consumers can verify what was produced. [verify]",
+      "evidence": [
+        "provenance",
+        "provenance:signed"
+      ]
+    },
+    {
+      "id": "PS.3",
+      "title": "Archive each release",
+      "summary": "The release and its provenance data are kept. [verify]",
+      "evidence": [
+        "sbom",
+        "provenance",
+        "replay:bundle"
+      ]
+    },
+    {
+      "id": "PW.4",
+      "title": "Reuse well-secured software",
+      "summary": "Third-party components are known and reviewed. [verify]",
+      "evidence": [
+        "sbom",
+        "dependency-review"
+      ]
+    },
+    {
+      "id": "PW.7",
+      "title": "Review and analyse code",
+      "summary": "Code is reviewed and analysed; who wrote each change is recorded. [verify]",
+      "evidence": [
+        "gate:contract",
+        "agent:model-identity"
+      ]
+    },
+    {
+      "id": "PW.8",
+      "title": "Test executable code",
+      "summary": "Executable code is tested. [verify]",
+      "evidence": [
+        "gate:test",
+        "diff:clean"
+      ]
+    },
+    {
+      "id": "RV.1",
+      "title": "Identify vulnerabilities",
+      "summary": "Known vulnerabilities in dependencies are checked. [verify]",
+      "evidence": [
+        "dependency-review"
+      ]
+    }
+  ]
+}

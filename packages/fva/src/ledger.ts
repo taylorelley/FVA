@@ -51,6 +51,18 @@ export interface RepairProposal {
   diff: string;
   rationale: string;
   proposedAt: string;
+  /** Which model and endpoint proposed it (issue #9: assessors ask
+   *  which model wrote each change). */
+  proposedBy?: { model: string; endpoint: string };
+}
+
+/** One applied change: the audit record that outlives the proposal. */
+export interface AppliedChange {
+  repair: string;
+  obligation: string;
+  approval: string;
+  proposedBy?: { model: string; endpoint: string };
+  appliedAt: string;
 }
 
 export interface ApprovalRequest {
@@ -69,6 +81,8 @@ export interface LedgerState {
   obligations: Record<string, Obligation>;
   approvals: ApprovalRequest[];
   spend: { modelCalls: number; elapsedSecs: number };
+  /** Applied changes, in order (optional: older ledgers lack it). */
+  changes?: AppliedChange[];
   updatedAt: string;
 }
 
@@ -150,6 +164,15 @@ export class Ledger {
   approvalDecision(id: string): "yes" | "no" {
     const req = this.state.approvals.find((a) => a.id === id);
     return req?.decision ?? "no";
+  }
+
+  get changes(): AppliedChange[] {
+    return this.state.changes ?? [];
+  }
+
+  recordChange(c: AppliedChange): void {
+    this.state.changes = [...(this.state.changes ?? []), c];
+    this.save(`change ${c.repair} applied (approval ${c.approval})`);
   }
 
   recordSpend(modelCalls: number, elapsedSecs: number): void {

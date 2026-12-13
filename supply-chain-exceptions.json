@@ -1,0 +1,12 @@
+{
+  "$comment": "Exceptions to dependency-review findings (issue #9). An exception clears a finding only once reviewed_by names the person who reviewed it; until then it is shown as awaiting review and the finding stays open.",
+  "exceptions": [
+    {
+      "tool": "cargo-deny",
+      "id": "rejected:version-ranges",
+      "package": "version-ranges@0.1.3",
+      "reason": "MPL-2.0 crate reached only through the build-time typify chain (typify -> typespace -> codespace -> version-ranges) that generates fva-schema's types; proposed as acceptable because it is used unmodified and MPL-2.0 is file-scoped. Needs the licence owner's decision under ADR-0005.",
+      "reviewed_by": null
+    }
+  ]
+}

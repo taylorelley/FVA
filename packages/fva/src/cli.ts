@@ -26,6 +26,18 @@ import { locateDaikon, runDaikonC, cFrontendStatus } from "./daikon.js";
 import { readCandidates, writeCandidates, decideCandidate } from "./review.js";
 import { runDiff, queueDivergences, triageDivergence } from "./diff.js";
 import { emitIntentDrafts } from "./intent.js";
+import { supplyChainReview } from "./supplychain.js";
+import {
+  buildGsn,
+  gsnSvg,
+  loadContext,
+  loadProfile,
+  matrix,
+  matrixCsv,
+  matrixMarkdown,
+  recordClaimApproval,
+} from "./assurance.js";
+import { fileURLToPath } from "node:url";
 import { planPortMain } from "./planport.js";
 
 const USAGE = `fva: the Formal Verification Agent harness
@@ -45,6 +57,10 @@ Usage:
   fva review <CAND-ID> --promote|--reject|--suspicious [--reason <text>] [--root <dir>]
   fva review <DIV-ID> --port-bug|--keep-legacy|--fix-legacy [--note <text>]
   fva diff --diff <dir> [--root <dir>] [--json]
+  fva supply-chain [--project <dir>] [--root <dir>] [--json]
+  fva assurance matrix --bundle <dir> --profile <id>... [--out <dir>] [--root <dir>]
+  fva assurance gsn --bundle <dir> [--out <dir>] [--root <dir>]
+  fva assurance approve <claim-id> --bundle <dir> --by <name> [--approval <APR-ID>] [--root <dir>]
   fva plan-port --graph <trace.json> [--group dir|tu|map] [--map <file>]
                 [--resolve <file>] [--build <name>] [--source-root <dir>]
                 --out <plan.md> [--json]
@@ -274,6 +290,75 @@ async function main(): Promise<void> {
       }
       return;
     }
+    case "supply-chain": {
+      const project = typeof flags.project === "string" ? flags.project : root;
+      const report = supplyChainReview(project, root);
+      if (flags.json) {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        for (const t of report.tools) console.log(`${t.tool}: ${t.ran ? "ran" : "NOT RUN"} (${t.detail})`);
+        for (const f of report.findings) {
+          const ex = f.exception ? (f.exception.reviewed_by ? ` [exception reviewed by ${f.exception.reviewed_by}]` : " [exception awaiting review]") : "";
+          console.log(`  ${f.tool} ${f.severity} ${f.id}${f.package ? ` ${f.package}` : ""}: ${f.message.slice(0, 160)}${ex}`);
+        }
+        const open = report.findings.filter((f) => f.severity !== "warning" && !f.exception?.reviewed_by).length;
+        console.log(`supply chain: ${report.findings.length} finding(s), ${open} blocking (warnings listed only); written to .fva/supply-chain.json`);
+      }
+      return;
+    }
+    case "assurance": {
+      const pos = typeof flags._positional === "string" ? String(flags._positional).split(/\s+/) : [];
+      const sub = pos[0];
+      const bundle = typeof flags.bundle === "string" ? flags.bundle : null;
+      if (!bundle) throw new Error("assurance needs --bundle <evidence bundle dir> (fva-mcp export)");
+      const ctx = loadContext(bundle, root);
+      const out = typeof flags.out === "string" ? flags.out : join(root, ".fva", "assurance");
+      mkdirSync(out, { recursive: true });
+      if (sub === "matrix") {
+        const ids = collectRepeated("--profile");
+        if (!ids.length) throw new Error("assurance matrix needs --profile <id> (one or more)");
+        const dir = typeof flags.profiles === "string" ? flags.profiles : defaultProfilesDir();
+        for (const id of ids) {
+          const prof = loadProfile(dir, id);
+          const rows = matrix(ctx, prof);
+          writeFileSync(join(out, `matrix-${id}.md`), matrixMarkdown(prof, rows));
+          writeFileSync(join(out, `matrix-${id}.csv`), matrixCsv(prof, rows));
+          writeFileSync(join(out, `matrix-${id}.json`), JSON.stringify({ profile: prof.id, title: prof.title, note: prof.note, rows }, null, 2) + "\n");
+          const n = (st: string) => rows.filter((r) => r.status === st).length;
+          console.log(`${id}: ${n("met")} met, ${n("open")} open, ${n("n/a")} n/a -> ${join(out, `matrix-${id}.md`)} (+ .csv, .json)`);
+        }
+        return;
+      }
+      if (sub === "gsn") {
+        const gsn = buildGsn(ctx);
+        writeFileSync(join(out, "gsn.json"), JSON.stringify(gsn, null, 2) + "\n");
+        writeFileSync(join(out, "gsn.svg"), gsnSvg(gsn));
+        const goals = gsn.nodes.filter((x) => x.type === "goal");
+        const n = (st: string) => goals.filter((g) => g.status === st).length;
+        console.log(`assurance case: ${goals.length} claims (${n("developed")} developed, ${n("stale")} stale, ${n("undeveloped")} undeveloped) -> ${join(out, "gsn.json")}, gsn.svg`);
+        return;
+      }
+      if (sub === "approve") {
+        const claim = pos[1];
+        const by = typeof flags.by === "string" ? flags.by : null;
+        if (!claim || !by) throw new Error("assurance approve needs <claim-id> and --by <name>");
+        // Approving a claim is a human gate, default no: the first run
+        // raises the request; after `fva approve APR-n --yes`, re-run with
+        // --approval APR-n to record it.
+        const ledger = new Ledger(root, root);
+        const prior = typeof flags.approval === "string" ? flags.approval : null;
+        const priorReq = prior ? ledger.approvals.find((a) => a.id === prior) : undefined;
+        if (!priorReq || priorReq.action !== "approve_claim" || !priorReq.detail.startsWith(`${claim}:`) || ledger.approvalDecision(priorReq.id) !== "yes") {
+          const req = ledger.requestApproval("approve_claim", `${claim}: approve on current evidence in ${bundle} (by ${by})`);
+          console.log(`${claim}: not approved yet (default no). Decide with 'fva approve ${req.id} --yes', then re-run with --approval ${req.id}`);
+          return;
+        }
+        const a = recordClaimApproval(root, ctx, claim, by);
+        console.log(`${claim}: approved by ${a.approved_by} on ${Object.keys(a.evidence).join(", ")}`);
+        return;
+      }
+      throw new Error("assurance needs matrix, gsn or approve");
+    }
     case "emit-intent": {
       const out = typeof flags.out === "string" ? flags.out : null;
       if (!out) throw new Error("emit-intent needs --out <dir>");
@@ -354,6 +439,18 @@ async function main(): Promise<void> {
 
 function diffAllEqual(run: { summary: { diverged: number; oracle_failed: number } }): boolean {
   return run.summary.diverged === 0 && run.summary.oracle_failed === 0;
+}
+
+function collectRepeated(flag: string): string[] {
+  const out: string[] = [];
+  const argv = process.argv;
+  for (let i = 0; i < argv.length - 1; i++) if (argv[i] === flag) out.push(argv[i + 1]);
+  return out;
+}
+
+/** profiles/ at the repository root (packages/fva/dist -> ../../../profiles). */
+function defaultProfilesDir(): string {
+  return process.env.FVA_PROFILES ?? join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "..", "profiles");
 }
 
 /** Every --diff-run <file> (fva diff run records) for intent links. */

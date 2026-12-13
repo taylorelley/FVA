@@ -9,6 +9,8 @@ import {
   type TrustMapRow,
   type Obligation,
   type Candidate,
+  assuranceClaims,
+  supplyChainRows,
 } from "../src/viewmodel.js";
 
 describe("verdict vocabulary", () => {
@@ -107,5 +109,34 @@ describe("divergences in the review queue (issue #2)", () => {
     expect(q[0].id).toBe("DIV-002");
     expect(q[0].state).toBe("divergence");
     expect(q[0].replay).toContain("--case tabs");
+  });
+});
+
+describe("assurance and supply-chain views (issues #8, #9)", () => {
+  it("claims default to undeveloped and stale ones come first", () => {
+    const rows = assuranceClaims({
+      nodes: [
+        { id: "G0", type: "goal", text: "top" },
+        { id: "G-A", type: "goal", text: "a", status: "developed", approvedBy: "R" },
+        { id: "G-B", type: "goal", text: "b", status: "stale" },
+        { id: "S-x", type: "strategy", text: "s" },
+      ],
+    });
+    expect(rows.map((r) => r.id)).toEqual(["G-B", "G-A", "G0"]);
+    expect(rows.find((r) => r.id === "G0")!.label).toBe("draft: not approved");
+    expect(rows.find((r) => r.id === "G-A")!.label).toBe("approved by R");
+  });
+
+  it("supply-chain rows: blocking first, unreviewed exceptions never accepted, tools not run are visible", () => {
+    const v = supplyChainRows({
+      tools: [{ tool: "cargo-vet", ran: false, detail: "not installed" }],
+      findings: [
+        { tool: "cargo-deny", id: "duplicate:x", severity: "warning", message: "dup" },
+        { tool: "cargo-deny", id: "rejected:y", severity: "error", message: "lic", exception: { reason: "r", reviewed_by: null } },
+        { tool: "cargo-audit", id: "RUSTSEC-1", severity: "unmaintained", message: "m" },
+      ],
+    });
+    expect(v.rows.map((r) => r.state)).toEqual(["blocking", "awaiting review", "warning"]);
+    expect(v.tools[0].state).toBe("NOT RUN: not installed");
   });
 });
