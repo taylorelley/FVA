@@ -83,10 +83,12 @@ function stableKey(c: Candidate, entry: string): string {
 }
 
 /** Stable candidate -> requirement ID assignment across regenerations.
- *  The persisted map is keyed by stableKey; the returned map is keyed by
- *  this run's candidate IDs for rendering. Legacy maps keyed by candidate
- *  ID are migrated for candidates still present (their IDs stay reserved
- *  either way, so an ID is never reused for a different statement). */
+ *  The persisted map is keyed by stableKey (which embeds the statement,
+ *  so identity-keyed entries self-confirm); the returned map is keyed by
+ *  this run's candidate IDs for rendering. Legacy maps keyed only by
+ *  candidate ID carry no statement metadata, so their bindings can never
+ *  be confirmed after renumbering: those IDs stay reserved forever and
+ *  are never allocated to another statement. */
 function assignIds(root: string, groups: Map<string, Candidate[]>): IdMap {
   const p = idMapPath(root);
   const persisted: IdMap = existsSync(p) ? (JSON.parse(readFileSync(p, "utf-8")) as IdMap) : {};
@@ -102,15 +104,11 @@ function assignIds(root: string, groups: Map<string, Candidate[]>): IdMap {
       let key = stableKey(c, entry);
       for (let suffix = 2; assignedKeys.has(key); suffix++) key = `${stableKey(c, entry)}#${suffix}`;
       assignedKeys.add(key);
+      // No legacy migration: a candidate-id-keyed entry cannot be tied
+      // to this statement (renumbering may have happened first). Its ID
+      // remains in `used`, reserved forever; allocate a fresh
+      // identity-keyed ID instead.
       let id = persisted[key];
-      if (!id && persisted[c.id]) {
-        // Consume the legacy entry: copy it to the identity key and drop
-        // the candidate-id key, so a later candidate renumbered into
-        // this slot cannot inherit a different statement's ID.
-        id = persisted[c.id];
-        persisted[key] = id;
-        delete persisted[c.id];
-      }
       if (!id) {
         do {
           n++;

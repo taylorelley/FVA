@@ -115,18 +115,26 @@ pub unsafe extern "C" fn tok_new(text: *const c_char) -> *mut tok_t {
     let text = unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes();
     match safe::tok_new(text) {
         Ok(fva_v) => {
-            // fva-unsafe: tokenizer.tok_new.alloc
-            // SAFETY: Layout::new::<safe::Tok>() describes the value;
-            // alloc returns suitably aligned memory for it or null. On null
-            // the value is dropped (released) and NULL returned below.
-            let fva_p = unsafe { std::alloc::alloc(core::alloc::Layout::new::<safe::Tok>()) };
+            let fva_layout = core::alloc::Layout::new::<safe::Tok>();
+            let fva_p = if fva_layout.size() == 0 {
+                core::ptr::NonNull::<u8>::dangling().as_ptr()
+            } else {
+                // fva-unsafe: tokenizer.tok_new.alloc
+                // SAFETY: this branch has a nonzero layout (alloc requires
+                // one; the zero-sized branch above uses a dangling pointer,
+                // valid for writing a ZST and for the destructor's Box).
+                // alloc returns suitably aligned memory or null; on null
+                // the value is dropped (released) and NULL returned below.
+                unsafe { std::alloc::alloc(fva_layout) }
+            };
             if fva_p.is_null() {
                 drop(fva_v);
                 core::ptr::null_mut()
             } else {
                 // fva-unsafe: tokenizer.tok_new.handle
-                // SAFETY: fva_p is the non-null allocation above, sized and
-                // aligned for safe::Tok; writing moves the value into it.
+                // SAFETY: fva_p is the non-null allocation above (or the
+                // dangling pointer for a zero-sized value), sized and aligned
+                // for safe::Tok; writing moves the value into it.
                 unsafe { core::ptr::write(fva_p.cast::<safe::Tok>(), fva_v) };
                 fva_p.cast::<tok_t>()
             }

@@ -71,7 +71,12 @@ impl Toolkit {
                 ))
             }
         };
-        v.extend(args.iter().cloned());
+        // The adapter owns --format (appended exactly once below per
+        // operation): strip any caller-supplied `--format <v>` /
+        // `--format=<v>` so the toolkit's scalar clap option never sees
+        // a duplicate.
+        let clean = Self::strip_format_args(args);
+        v.extend(clean.iter().cloned());
         if op == "prove" || op == "rust-import" {
             if !args
                 .iter()
@@ -88,6 +93,25 @@ impl Toolkit {
             v.push("json".into());
         }
         Ok(v)
+    }
+
+    /// Remove caller-supplied `--format` arguments (both forms).
+    /// A trailing bare `--format` loses only the flag itself.
+    fn strip_format_args(args: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < args.len() {
+            let a = &args[i];
+            if a == "--format" {
+                i += 2;
+            } else if a.starts_with("--format=") {
+                i += 1;
+            } else {
+                out.push(a.clone());
+                i += 1;
+            }
+        }
+        out
     }
 
     /// Run one operation and return the toolkit's run record. Exit codes:
@@ -331,6 +355,37 @@ mod tests {
         run["toolkit"]["engine"] = json!("frama-c");
         let rs = map_properties(&run);
         assert_eq!(rs[0].prover.name, "safety-analysis-toolkit/frama-c");
+    }
+
+    #[test]
+    fn caller_format_is_normalized_to_one_adapter_owned_json() {
+        let p = Path::new("/w");
+        // `--format <v>` and `--format=<v>` from the caller are stripped;
+        // exactly one adapter-owned `--format json` remains, for all ops.
+        for (op, extra) in [
+            ("prove", vec!["--format".into(), "yaml".into()]),
+            ("rust-import", vec!["--format=text".into()]),
+            ("scan", vec!["--format".into(), "yaml".into()]),
+            ("coverage", vec!["--format=json".into()]),
+        ] {
+            let argv = Toolkit::argv(op, p, &extra).unwrap();
+            let formats: Vec<usize> = argv
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.starts_with("--format"))
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(formats.len(), 1, "{op}: {argv:?}");
+            let i = formats[0];
+            assert_eq!(argv[i], "--format", "{op}: {argv:?}");
+            assert_eq!(argv[i + 1], "json", "{op}: {argv:?}");
+            assert!(
+                !argv
+                    .iter()
+                    .any(|a| a == "yaml" || a == "text" || a == "--format=text"),
+                "{op}: {argv:?}"
+            );
+        }
     }
 
     #[test]

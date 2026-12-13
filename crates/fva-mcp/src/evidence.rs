@@ -128,6 +128,24 @@ pub fn npm_components(lock: &Value) -> Vec<Value> {
     let Some(pkgs) = lock["packages"].as_object() else {
         return out;
     };
+    // Workspace link entries carry no version/name of their own, only
+    // `resolved` pointing at the workspace package: map each resolved
+    // target to its install name, so an unnamed workspace record can
+    // adopt the name it is installed under (`node_modules/foo`).
+    let mut link_names: std::collections::BTreeMap<String, String> = Default::default();
+    for (path, p) in pkgs {
+        if p["link"].as_bool() == Some(true) {
+            if let (Some(resolved), Some(install)) = (
+                p["resolved"].as_str(),
+                path.rsplit("node_modules/")
+                    .next()
+                    .filter(|n| !n.is_empty())
+                    .map(String::from),
+            ) {
+                link_names.insert(resolved.to_string(), install);
+            }
+        }
+    }
     for (path, p) in pkgs {
         // The empty path is the root package, never a component.
         if path.is_empty() {
@@ -137,12 +155,14 @@ pub fn npm_components(lock: &Value) -> Vec<Value> {
             continue;
         };
         // The declared name wins (workspace records like `packages/fva`
-        // declare `@fva/harness`); infer from the install path only when
-        // the record carries no name.
+        // declare `@fva/harness`); an unnamed workspace record adopts
+        // its link's install name; infer from the install path only
+        // when neither is available.
         let Some(name) = p["name"]
             .as_str()
             .filter(|n| !n.is_empty())
             .map(String::from)
+            .or_else(|| link_names.get(path).cloned())
             .or_else(|| {
                 path.rsplit("node_modules/")
                     .next()
@@ -390,20 +410,40 @@ pub fn write_bundle_evidence(
     } else {
         governing_cargo_lock(config_dir)
     };
-    if let Some(src) = source_lock {
-        let dest = dest_project.join("Cargo.lock");
-        let same_file = src
-            .canonicalize()
-            .ok()
-            .zip(dest.canonicalize().ok())
-            .is_some_and(|(a, b)| a == b);
-        if !same_file {
-            std::fs::copy(&src, &dest).map_err(|e| {
-                format!(
-                    "cannot bundle the governing Cargo.lock {}: {e}",
-                    src.display()
-                )
-            })?;
+    match source_lock {
+        Some(src) => {
+            let dest = dest_project.join("Cargo.lock");
+            let same_file = src
+                .canonicalize()
+                .ok()
+                .zip(dest.canonicalize().ok())
+                .is_some_and(|(a, b)| a == b);
+            if !same_file {
+                std::fs::copy(&src, &dest).map_err(|e| {
+                    format!(
+                        "cannot bundle the governing Cargo.lock {}: {e}",
+                        src.display()
+                    )
+                })?;
+            }
+        }
+        None => {
+            // The source no longer has a governing lock: a stale bundled
+            // lock from a previous export into this directory must not
+            // be sealed (the SBOM would bless dependencies that are no
+            // longer part of the project). NotFound is success; any
+            // other removal failure aborts before sealing.
+            let dest = dest_project.join("Cargo.lock");
+            match std::fs::remove_file(&dest) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(format!(
+                        "cannot remove the stale bundled Cargo.lock {}: {e}",
+                        dest.display()
+                    ))
+                }
+            }
         }
     }
     let sbom = sbom(&dest_project, project_name);
@@ -660,6 +700,10 @@ checksum = "aaa"
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
         std::fs::create_dir_all(p.join("project")).unwrap();
+        // The source project's own lock (config_dir here is the bundle
+        // root in this synthetic layout; the real source lock lives at
+        // config_dir/Cargo.lock and is bundled into project/).
+        std::fs::write(p.join("Cargo.lock"), LOCK).unwrap();
         std::fs::write(p.join("project/Cargo.lock"), LOCK).unwrap();
         std::fs::write(p.join("receipt.json"), "{}").unwrap();
         let hashes = write_bundle_evidence(p, p, "demo").unwrap();
@@ -725,6 +769,7 @@ checksum = "aaa"
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
         std::fs::create_dir_all(p.join("project")).unwrap();
+        std::fs::write(p.join("Cargo.lock"), LOCK).unwrap();
         std::fs::write(p.join("project/Cargo.lock"), LOCK).unwrap();
         // Stale replay outputs from a previous replay into this directory.
         std::fs::write(p.join("replay-report.json"), "{}").unwrap();
@@ -894,6 +939,47 @@ checksum = "aaa"
                 .any(|p| p.contains("provenance subject receipt.json")),
             "{problems:?}"
         );
+    }
+
+    #[test]
+    fn reexport_removes_bundled_lock_when_source_has_no_governing_lock() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = d.path().join("repo");
+        let member = repo.join("member");
+        std::fs::create_dir_all(&member).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join("Cargo.lock"), LOCK).unwrap();
+        let out = d.path().join("bundle");
+        std::fs::create_dir_all(out.join("project")).unwrap();
+        write_bundle_evidence(&member, &out, "member").unwrap();
+        assert!(out.join("project/Cargo.lock").is_file());
+        // Governing lock deleted; re-export must not keep sealing it.
+        std::fs::remove_file(repo.join("Cargo.lock")).unwrap();
+        write_bundle_evidence(&member, &out, "member").unwrap();
+        assert!(
+            !out.join("project/Cargo.lock").exists(),
+            "stale bundled lock must be removed when source has none"
+        );
+    }
+
+    #[test]
+    fn npm_unnamed_workspace_uses_the_link_install_name() {
+        let v = json!({"packages": {
+            "": {"name": "root", "version": "1.0.0"},
+            "packages/foo": {"version": "1.0.0"},
+            "node_modules/foo": {"resolved": "packages/foo", "link": true},
+            "packages/bar": {"version": "2.0.0"},
+            "node_modules/@scope/bar": {"resolved": "packages/bar", "link": true}
+        }});
+        let c = npm_components(&v);
+        let names: Vec<&str> = c.iter().filter_map(|x| x["name"].as_str()).collect();
+        assert!(names.contains(&"foo"), "{names:?}");
+        assert!(names.contains(&"@scope/bar"), "{names:?}");
+        assert!(!names.iter().any(|n| n.contains("packages/")), "{names:?}");
+        let foo = &c[names.iter().position(|n| *n == "foo").unwrap()];
+        assert_eq!(foo["purl"], "pkg:npm/foo@1.0.0");
+        let bar = &c[names.iter().position(|n| *n == "@scope/bar").unwrap()];
+        assert_eq!(bar["purl"], "pkg:npm/%40scope/bar@2.0.0");
     }
 
     #[test]

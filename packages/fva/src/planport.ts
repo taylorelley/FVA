@@ -470,12 +470,23 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
   if (unmapped.length) {
     throw new PlanPortError(`the map leaves ${unmapped.length} function(s) in no module: ${unmapped.join(", ")}`);
   }
-  // Colliding display names (foo.c/foo.cpp, or src root vs nested src/) get
-  // the full identity as display so names, deps and decisions stay unambiguous.
-  const byDisplay = new Map<string, string[]>();
-  for (const [id, d] of displayById) byDisplay.set(d, [...(byDisplay.get(d) ?? []), id]);
-  for (const [d, ids] of byDisplay) {
-    if (ids.length > 1) for (const id of ids) displayById.set(id, id === "." ? `${d} (root)` : id);
+  // Allocate globally unique display names, replacements included: claiming
+  // in identity order, a taken base falls back to the full identity (the
+  // source root to "<basename> (root)"), then to numbered suffixes. A naive
+  // one-pass fixup can itself collide (foo.c.c already displays as foo.c,
+  // which is foo.c's fallback), leaving two modules sharing one display
+  // name — which renderPlan's name-keyed slug map then resolves to the
+  // wrong (or self) epic.
+  const claimedDisplays = new Set<string>();
+  const claimDisplay = (base: string, fallback: string): string => {
+    let cand = claimedDisplays.has(base) ? fallback : base;
+    for (let k = 2; claimedDisplays.has(cand); k++) cand = `${fallback}-${k}`;
+    claimedDisplays.add(cand);
+    return cand;
+  };
+  for (const id of [...displayById.keys()].sort(byString)) {
+    const base = displayById.get(id)!;
+    displayById.set(id, claimDisplay(base, id === "." ? `${base} (root)` : id));
   }
   const displayOf = (id: string): string => displayById.get(id) ?? id;
   /** A decision names modules by display name; resolve back to the grouping identity. */
@@ -634,6 +645,15 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
         const name = d.name ?? comp.map(displayOf).join("+");
         if (modEdges.has(name) && !comp.includes(name)) {
           throw new PlanPortError(`decision ${id}: merged name ${name} is already a module`);
+        }
+        // Identity is not the whole story: a surviving module may display
+        // under this name (TU grouping: z.c displays as z). Two modules
+        // sharing a display name break name-keyed rendering/ordering.
+        const clashId = [...displayById.entries()].find(([mid, disp]) => disp === name && !comp.includes(mid))?.[0];
+        if (clashId !== undefined) {
+          throw new PlanPortError(
+            `decision ${id}: merged name ${name} is already the display name of surviving module ${clashId} (${name}); pick a fresh name`,
+          );
         }
         const edges = new Set<string>();
         const ext = new Set<string>();

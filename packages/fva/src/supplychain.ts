@@ -14,25 +14,71 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { SupplyChainReport } from "./assurance.js";
 
-/** Files that determine the dependency set a review ran against. */
-const DEPENDENCY_FILES = ["Cargo.lock", "Cargo.toml", "deny.toml"];
+const sha256 = (bytes: Buffer | string): string => createHash("sha256").update(bytes).digest("hex");
 
-/** Fingerprint of a project's dependency-defining files, so a report can
- *  be bound to the project (or bundle copy) it was produced for. Missing
- *  files contribute a fixed marker, keeping the fingerprint stable. */
+/** Bounded ancestor search (stops at a .git boundary or the filesystem
+ *  root): the nearest ancestor dir (starting at `start`, inclusive) for
+ *  which `rel` exists, or null. Cargo resolves workspace locks and the
+ *  cargo-vet store from ancestors, so the live fingerprint must too. */
+function findUpward(start: string, rel: string): string | null {
+  let dir = start;
+  for (let depth = 0; depth < 32; depth++) {
+    const p = join(dir, rel);
+    if (existsSync(p)) return p;
+    if (existsSync(join(dir, ".git"))) return null;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+/** Per-component fingerprints of the inputs a dependency review ran
+ *  against: the governing Cargo.lock (nearest ancestor, as Cargo and the
+ *  bundle export resolve it), the project manifest, deny.toml, and the
+ *  cargo-vet store files (supply-chain/config.toml + audits.toml,
+ *  resolved upward like Cargo). Missing components are omitted; the
+ *  bundle side compares only components the bundle actually contains. */
+export function dependencyComponents(projectDir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const add = (name: string, path: string | null) => {
+    if (path) out[name] = sha256(readFileSync(path));
+  };
+  add("lock", findUpward(projectDir, "Cargo.lock"));
+  add("manifest", existsSync(join(projectDir, "Cargo.toml")) ? join(projectDir, "Cargo.toml") : null);
+  add("deny", existsSync(join(projectDir, "deny.toml")) ? join(projectDir, "deny.toml") : null);
+  add("vet-config", findUpward(projectDir, join("supply-chain", "config.toml")));
+  add("vet-audits", findUpward(projectDir, join("supply-chain", "audits.toml")));
+  return out;
+}
+
+/** Combined fingerprint over the components (legacy string form kept for
+ *  compatibility; reports now carry the component map). */
 export function dependencyFingerprint(projectDir: string): string {
+  const comps = dependencyComponents(projectDir);
   const h = createHash("sha256");
-  for (const f of DEPENDENCY_FILES) {
-    const p = join(projectDir, f);
-    h.update(f);
+  for (const k of Object.keys(comps).sort()) {
+    h.update(k);
     h.update("\0");
-    h.update(existsSync(p) ? readFileSync(p) : Buffer.from("<missing>"));
+    h.update(comps[k]);
     h.update("\0");
   }
+  // Deterministic marker keeps the combined hash stable when no
+  // components are present at all.
+  if (!Object.keys(comps).length) h.update("<missing>");
   return h.digest("hex");
+}
+
+/** Throw when review inputs changed between capture and report writing
+ *  (a policy edited mid-run must not be recorded beside stale results). */
+export function assertDependencyComponentsUnchanged(before: Record<string, string>, after: Record<string, string>): void {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const k of keys) {
+    if (before[k] !== after[k]) throw new Error(`dependency inputs changed during the review (component "${k}"); re-run fva supply-chain`);
+  }
 }
 
 export type Finding = SupplyChainReport["findings"][number];
@@ -128,6 +174,9 @@ function run(cmd: string, args: string[], cwd: string): { ran: boolean; status: 
 
 /** Run the three tools in a Rust project and write the report. */
 export function supplyChainReview(projectDir: string, root: string): SupplyChainReport {
+  // Capture the inputs before any tool runs; rechecked before writing so
+  // a policy/lock edited mid-run is never recorded beside stale results.
+  const componentsBefore = dependencyComponents(projectDir);
   const tools: SupplyChainReport["tools"] = [];
   let findings: Finding[] = [];
 
@@ -159,10 +208,12 @@ export function supplyChainReview(projectDir: string, root: string): SupplyChain
     tools.push({ tool: "cargo-vet", ran: false, detail: vet.detail });
   }
 
+  assertDependencyComponentsUnchanged(componentsBefore, dependencyComponents(projectDir));
   const report: SupplyChainReport = {
     tools,
     findings: applyExceptions(findings, readExceptions(projectDir)),
     dependencyFingerprint: dependencyFingerprint(projectDir),
+    dependencyComponents: componentsBefore,
   };
   const out = join(root, ".fva", "supply-chain.json");
   mkdirSync(join(out, ".."), { recursive: true });

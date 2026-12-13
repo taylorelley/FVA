@@ -23,7 +23,7 @@ import {
   Candidate,
 } from "./assess.js";
 import { locateDaikon, runDaikonC, cFrontendStatus } from "./daikon.js";
-import { readCandidates, writeCandidates, decideCandidate } from "./review.js";
+import { readCandidates, updateCandidates, decideCandidate } from "./review.js";
 import { runDiff, queueDivergences, triageDivergence } from "./diff.js";
 import { emitIntentDrafts } from "./intent.js";
 import { supplyChainReview } from "./supplychain.js";
@@ -280,9 +280,10 @@ async function main(): Promise<void> {
             cflags: typeof flags.include === "string" ? flags.include.split(" ").filter((x) => x.startsWith("-I")) : [],
           });
           if (res.ran && res.invariants.length) {
-            const existing = readCandidates(root);
-            const fresh = daikonCandidates(res.invariants, res.evidence, existing.length + 1);
-            writeCandidates(root, [...existing, ...fresh]);
+            updateCandidates(root, (existing) => {
+              const fresh = daikonCandidates(res.invariants, res.evidence, existing.length + 1);
+              existing.push(...fresh);
+            });
             map.notes.push(res.evidence);
           } else {
             map.notes.push(`Daikon C pipeline: ${res.evidence}`);
@@ -404,7 +405,7 @@ async function main(): Promise<void> {
       if (!diffDir) throw new Error("diff needs --diff <dir> (holding diff.json, the corpus and the locked normalisers)");
       const config = loadConfig(root);
       const run = runDiff(process.env.FVA_MCP_BIN ?? config.fvaMcp, diffDir);
-      const queued = queueDivergences(root, run);
+      const queued = queueDivergences(root, run, diffDir);
       if (flags.json) {
         console.log(JSON.stringify({ run, queued }, null, 2));
       } else {
@@ -413,7 +414,9 @@ async function main(): Promise<void> {
         for (const q of queued) console.log(`  queued ${q.id}: ${q.statement}\n    replay: ${q.replay}`);
         if (run.citation) console.log(`cite as: ${run.citation}`);
       }
-      process.exit(diffAllEqual(run) ? 0 : 1);
+      // exitCode + return (not process.exit): stdout may still be flushing
+      // a large diff JSON report through a pipe.
+      process.exitCode = diffAllEqual(run) ? 0 : 1;
       return;
     }
     case "review": {

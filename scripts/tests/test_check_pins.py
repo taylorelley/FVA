@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -125,6 +126,45 @@ class CheckPins(unittest.TestCase):
             for argv in cases:
                 with self.subTest(argv=argv):
                     self.assertEqual(self._main(argv), 2)
+
+    def test_reason_must_be_nonempty_string(self):
+        # reason: true / whitespace-only must not become declared-reviewed,
+        # even with a valid reviewer under --strict.
+        src = {"toolkit": {"frama_c": "25.0-beta"}}
+        for bad in (True, "   ", "", 42, None):
+            with self.subTest(reason=bad):
+                rows, errors, _ = cp.check(
+                    FVA, src, [decl(reason=bad, reviewed_by="assurance lead")], True)
+                self.assertNotIn("declared-reviewed", [r["status"] for r in rows])
+                self.assertTrue(any("lacks" in e and "reason" in e for e in errors), errors)
+        missing = decl(reviewed_by="assurance lead")
+        del missing["reason"]
+        rows, errors, _ = cp.check(FVA, src, [missing], True)
+        self.assertNotIn("declared-reviewed", [r["status"] for r in rows])
+        self.assertTrue(any("lacks" in e and "reason" in e for e in errors), errors)
+
+    def test_main_nonstring_identity_fields_exit_2(self):
+        # Non-string key/source must route through the input-error handler
+        # (exit 2), not crash or silently pass.
+        with tempfile.TemporaryDirectory() as td:
+            fva = self._write(td, "versions.env", "KANI_RELEASE=0.68.0\n")
+            open_pdd = os.path.join(td, "open-pdd")
+            self._write(open_pdd, "toolchain/x.env", "KANI_RELEASE=0.68.0\n")
+            base = {"key": "FRAMA_C_VERSION", "source": "toolkit", "ours": "33.0",
+                    "theirs": "25.0-beta", "reason": "r", "reviewed_by": "lead"}
+            variants = []
+            for field in ("key", "source"):
+                for bad in (["FRAMA_C_VERSION"], True, 42):
+                    d = dict(base)
+                    d[field] = bad
+                    variants.append(d)
+            for d in variants:
+                with self.subTest(decl=d):
+                    div = self._write(td, "divergences.json",
+                                      json.dumps({"divergences": [d]}))
+                    self.assertEqual(
+                        self._main(["--open-pdd", open_pdd, "--fva", fva,
+                                    "--divergences", div]), 2)
 
     def test_main_drift_still_exits_1(self):
         with tempfile.TemporaryDirectory() as td:

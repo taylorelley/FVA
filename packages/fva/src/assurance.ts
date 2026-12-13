@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dependencyFingerprint } from "./supplychain.js";
+import { dependencyComponents } from "./supplychain.js";
 
 // ---------- evidence context ----------
 
@@ -32,9 +32,11 @@ export interface EvidenceContext {
   manifest: Record<string, unknown> | null;
   diffRun: { summary?: { equal: number; diverged: number; oracle_failed: number }; run_id?: string; cases?: Array<{ case_id: string; requirement?: string | null; result: { differential: { outcome: string } } }> } | null;
   supplyChain: SupplyChainReport | null;
-  ledger: { approvals?: Array<{ id: string; action: string; decision?: string; decidedAt?: string }>; changes?: Array<{ repair: string; proposedBy?: unknown }> } | null;
+  ledger: { approvals?: Array<{ id: string; action: string; decision?: string; decidedAt?: string }>; changes?: Array<{ repair: string; proposedBy?: unknown }>; obligations?: Record<string, { pendingRepair?: { id: string; applying?: unknown } }> } | null;
   files: Map<string, EvidenceFile>;
   na: Record<string, string>;
+  /** SBOM parsed from the same snapshot bytes that were hashed at load. */
+  sbom?: { components?: unknown[]; metadata?: { properties?: Array<{ value: string }> } } | null;
 }
 
 export interface Receipt {
@@ -47,28 +49,42 @@ export interface Receipt {
 export interface SupplyChainReport {
   tools: Array<{ tool: string; ran: boolean; detail: string }>;
   findings: Array<{ tool: string; id: string; package?: string; severity?: string; message: string; exception?: { reason: string; reviewed_by?: string | null } }>;
-  /** Fingerprint of the dependency files the review ran against (absent
-   *  in legacy reports written before binding was recorded). */
+  /** Combined fingerprint of the dependency inputs (legacy string form). */
   dependencyFingerprint?: string;
-}
-
-function sha(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
+  /** Per-component fingerprints (lock/manifest/deny/vet-*) the review ran
+   *  against; the binding to a bundle is verified component-wise. */
+  dependencyComponents?: Record<string, string>;
 }
 
 function readJson<T>(path: string): T | null {
   try {
-    return existsSync(path) ? (JSON.parse(readFileSync(path, "utf-8")) as T) : null;
+    return existsSync(path) ? (JSON.parse(readFileSync(path, "utf-8").replace(/^\uFEFF/, "")) as T) : null;
   } catch {
     return null;
   }
 }
 
-/** Load what the views read. Missing pieces stay missing: never invented. */
+function parseSnapshot<T>(text: string | undefined): T | null {
+  if (text === undefined) return null;
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, "")) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Load what the views read. Missing pieces stay missing: never invented.
+ *  Every file is read exactly once: its bytes are hashed for the seal
+ *  check AND parsed from that same snapshot, so one evaluation can never
+ *  mix two versions of a file. */
 export function loadContext(bundleDir: string, root: string | null = null): EvidenceContext {
   const files = new Map<string, EvidenceFile>();
+  const texts = new Map<string, string>();
   const note = (rel: string, abs: string) => {
-    if (existsSync(abs)) files.set(rel, { path: rel, sha256: sha(abs) });
+    if (!existsSync(abs)) return;
+    const bytes = readFileSync(abs);
+    files.set(rel, { path: rel, sha256: createHash("sha256").update(bytes).digest("hex") });
+    texts.set(rel, bytes.toString("utf-8"));
   };
   for (const f of ["receipt.json", "manifest.json", "sbom.cdx.json", "provenance.intoto.json", "replay.sh", "diff/diff-run.json"]) {
     note(f, join(bundleDir, f));
@@ -82,16 +98,18 @@ export function loadContext(bundleDir: string, root: string | null = null): Evid
     note(".fva/ledger/state.json", join(root, ".fva", "ledger", "state.json"));
     note(".fva/guard-log.jsonl", join(root, ".fva", "guard-log.jsonl"));
   }
+  const naText = root && existsSync(join(root, "assurance", "na.json")) ? readFileSync(join(root, "assurance", "na.json"), "utf-8") : undefined;
   return {
     bundleDir,
     root,
-    receipt: readJson<Receipt>(join(bundleDir, "receipt.json")),
-    manifest: readJson(join(bundleDir, "manifest.json")),
-    diffRun: readJson(join(bundleDir, "diff", "diff-run.json")),
-    supplyChain: root ? readJson<SupplyChainReport>(join(root, ".fva", "supply-chain.json")) : null,
-    ledger: root ? readJson(join(root, ".fva", "ledger", "state.json")) : null,
+    receipt: parseSnapshot<Receipt>(texts.get("receipt.json")),
+    manifest: parseSnapshot<Record<string, unknown>>(texts.get("manifest.json")),
+    diffRun: parseSnapshot(texts.get("diff/diff-run.json")),
+    supplyChain: root ? parseSnapshot<SupplyChainReport>(texts.get(".fva/supply-chain.json")) : null,
+    ledger: root ? parseSnapshot(texts.get(".fva/ledger/state.json")) : null,
     files,
-    na: (root ? readJson<Record<string, string>>(join(root, "assurance", "na.json")) : null) ?? {},
+    na: parseSnapshot<Record<string, string>>(naText) ?? {},
+    sbom: parseSnapshot(texts.get("sbom.cdx.json")),
   };
 }
 
@@ -124,13 +142,21 @@ const loadable = (rel: string): boolean =>
  *  are skipped. */
 export function bundleIntegrityProblems(ctx: EvidenceContext): string[] {
   const hashes = ctx.manifest?.["hashes"];
-  if (!hashes || typeof hashes !== "object" || Array.isArray(hashes)) return [];
+  if (!hashes || typeof hashes !== "object" || Array.isArray(hashes)) {
+    // A format-3 manifest without a usable hashes map is not legacy:
+    // replay cannot verify it, so selectors must stay open. Actual
+    // legacy bundles (format < 3, or no manifest at all — synthetic
+    // contexts) keep the empty fallback.
+    return ctx.manifest?.["format_version"] === 3 ? ["manifest declares format 3 but its hashes map is missing or malformed"] : [];
+  }
   const sealed = hashes as Record<string, unknown>;
   const problems: string[] = [];
   for (const [rel, want] of Object.entries(sealed)) {
     const f = ctx.files.get(rel);
     if (f) {
-      if (typeof want === "string" && f.sha256 !== want) problems.push(`${rel} changed since export`);
+      // Any digest that is not exactly the computed one (including
+      // non-strings like null) fails: it cannot match by construction.
+      if (want !== f.sha256) problems.push(`${rel} changed since export`);
     } else if (loadable(rel)) {
       problems.push(`${rel} listed in the manifest but missing`);
     }
@@ -188,7 +214,7 @@ export function evaluate(ctx: EvidenceContext, selector: string): SelectorResult
       if (badSbom) return r(false, badSbom, ev(ctx, "sbom.cdx.json"));
       const f = ctx.files.get("sbom.cdx.json");
       if (!f) return r(false, "no SBOM in the bundle");
-      const sbom = readJson<{ components?: unknown[]; metadata?: { properties?: Array<{ value: string }> } }>(join(ctx.bundleDir, "sbom.cdx.json"));
+      const sbom = ctx.sbom ?? readJson<{ components?: unknown[]; metadata?: { properties?: Array<{ value: string }> } }>(join(ctx.bundleDir, "sbom.cdx.json"));
       const notes = (sbom?.metadata?.properties ?? []).map((p) => p.value);
       return r(true, `${sbom?.components?.length ?? 0} components${notes.length ? `; note: ${notes.join("; ")}` : ""}`, [f]);
     }
@@ -220,11 +246,18 @@ export function evaluate(ctx: EvidenceContext, selector: string): SelectorResult
       const bundledProject = join(ctx.bundleDir, "project");
       if (existsSync(bundledProject)) {
         const files = ev(ctx, ".fva/supply-chain.json");
-        if (!sc.dependencyFingerprint) {
-          return r(false, "dependency review is not bound to this bundle: the report has no dependency fingerprint (legacy report; re-run fva supply-chain)", files);
+        const comps = sc.dependencyComponents;
+        if (!comps) {
+          return r(false, "dependency review is not bound to this bundle: the report has no dependency components (legacy report; re-run fva supply-chain)", files);
         }
-        if (sc.dependencyFingerprint !== dependencyFingerprint(bundledProject)) {
-          return r(false, "dependency review was produced for a different project/dependency set than this bundle (not bound to the bundled project)", files);
+        // Compare only components the bundle actually contains (the
+        // governing lock is bundled at project/Cargo.lock; vet-store
+        // files are compared when the bundle carries them).
+        const bundled = dependencyComponents(bundledProject);
+        for (const [name, want] of Object.entries(bundled)) {
+          if (comps[name] !== want) {
+            return r(false, `dependency review was produced for a different project/dependency set than this bundle (component "${name}" differs; not bound to the bundled project)`, files);
+          }
         }
       }
       const missing = sc.tools.filter((t) => !t.ran).map((t) => `${t.tool} (${t.detail})`);
@@ -247,7 +280,16 @@ export function evaluate(ctx: EvidenceContext, selector: string): SelectorResult
       if (arg === "model-identity") {
         const c = L.changes ?? [];
         const anon = c.filter((x) => !x.proposedBy);
-        return r(!anon.length, `${c.length} applied change(s), ${anon.length} without model/endpoint identity`, files);
+        // An application interrupted between patching and recording stays
+        // open until the loop reconciles it: success must not be reported
+        // while its audit record is missing.
+        const completed = new Set(c.map((x) => x.repair));
+        const unresolved = Object.values(L.obligations ?? {}).filter(
+          (o) => o.pendingRepair?.applying !== undefined && !completed.has(o.pendingRepair.id),
+        ).length;
+        const ok = !anon.length && !unresolved;
+        const detail = `${c.length} applied change(s), ${anon.length} without model/endpoint identity${unresolved ? `; ${unresolved} interrupted application(s) awaiting reconciliation` : ""}`;
+        return r(ok, detail, files);
       }
       if (arg === "guard-log") {
         const g = ctx.files.get(".fva/guard-log.jsonl");
@@ -377,6 +419,17 @@ export function readApprovals(root: string | null): Record<string, ClaimApproval
   return readJson<{ claims?: Record<string, ClaimApproval> }>(approvalsPath(root))?.claims ?? {};
 }
 
+/** Clean-diff condition, recomputed from the cases themselves (never
+ *  trusting the summary alone): summary must claim clean AND no case may
+ *  be non-equal. */
+function diffRunClean(ctx: EvidenceContext): boolean {
+  const d = ctx.diffRun;
+  if (!d) return false;
+  const s = d.summary;
+  if (s && (s.diverged > 0 || s.oracle_failed > 0)) return false;
+  return !(d.cases ?? []).some((c) => c.result?.differential?.outcome !== "equal");
+}
+
 /** Build the argument. Every goal is a draft until approved. */
 export function buildGsn(ctx: EvidenceContext): Gsn {
   const nodes: GsnNode[] = [];
@@ -451,7 +504,7 @@ export function buildGsn(ctx: EvidenceContext): Gsn {
     links.push({ from: "G-EQ", to: "S-EQ", kind: "supportedBy" });
     nodes.push({ id: "A-EQ", type: "assumption", text: "The declared diff normalisers only remove differences that do not matter (each is listed with its reason in the run)" });
     links.push({ from: "G-EQ", to: "A-EQ", kind: "inContextOf" });
-    claim("G-EQ-diff", `Differential runs are clean${s ? ` (${s.equal} equal, ${s.diverged} diverged, ${s.oracle_failed} oracle-failed)` : ""}`, dr && s && !s.diverged && !s.oracle_failed ? [dr] : []);
+    claim("G-EQ-diff", `Differential runs are clean${s ? ` (${s.equal} equal, ${s.diverged} diverged, ${s.oracle_failed} oracle-failed)` : ""}`, dr && diffRunClean(ctx) ? [dr] : []);
     links.push({ from: "S-EQ", to: "G-EQ-diff", kind: "supportedBy" });
     if (dr) solution("Sn-EQ-diff", `fva diff run ${ctx.diffRun.run_id ?? ""}`, dr, "G-EQ-diff");
     claim("G-EQ-hazard", "Platform hazards of the move (AIX to Linux) are analysed (safety-analysis-toolkit#12)", []);
@@ -493,6 +546,9 @@ export function buildGsn(ctx: EvidenceContext): Gsn {
  *  requirement definition itself (so rewording a requirement in the
  *  receipt invalidates its approval). */
 function expandedEvidence(ctx: EvidenceContext, gsn: Gsn, claimId: string): EvidenceFile[] {
+  // A nonclean run stays visible in the graph for diagnosis but is not
+  // approval evidence for the "runs are clean" claim.
+  if (claimId === "G-EQ-diff" && !diffRunClean(ctx)) return [];
   const out = new Map<string, EvidenceFile>();
   const visit = (id: string, seen: Set<string>) => {
     if (seen.has(id)) return;

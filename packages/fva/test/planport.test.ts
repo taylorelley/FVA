@@ -457,6 +457,57 @@ describe("review fixes: grouping identity, internal cross-module calls, assigned
   });
 });
 
+describe("review fixes round 2: unique displays, merge-name collisions", () => {
+  it("allocates globally unique display names (foo.c / foo.cpp / foo.c.c)", () => {
+    const g: TraceGraph = {
+      symbols: [
+        sym({ usr: "c:@F@a", file: "/p/foo.c" }),
+        sym({ usr: "c:@F@b", file: "/p/foo.cpp" }),
+        sym({ usr: "c:@F@c", file: "/p/foo.c.c", calls: ["c:@F@a"] }),
+      ],
+    };
+    const plan = planPort(g, { group: "tu" });
+    expect(new Set(plan.modules.map((m) => m.name)).size).toBe(3);
+    const text = renderPlan(plan);
+    const caller = plan.modules.find((m) => m.files.includes("foo.c.c"))!;
+    const callee = plan.modules.find((m) => m.files.includes("foo.c"))!;
+    expect(epicField(text, caller.slug, "Depends on")).toBe(callee.slug);
+    expect(validateRunPlanText(text)).toEqual([]);
+  });
+
+  it("rejects a merge name matching a surviving module's display name; fresh names stay valid", () => {
+    const g: TraceGraph = {
+      symbols: [
+        sym({ usr: "c:@F@a", file: "/p/a.c", calls: ["c:@F@b"] }),
+        sym({ usr: "c:@F@b", file: "/p/b.c", calls: ["c:@F@a"] }),
+        sym({ usr: "c:@F@z", file: "/p/z.c" }),
+        sym({ usr: "c:@F@t", file: "/p/t.c", calls: ["c:@F@a"] }),
+      ],
+    };
+    const clash = parseResolutions(
+      JSON.stringify({
+        version: 1,
+        decisions: [{ gap: "cycle:a,b", action: "merge", name: "z", rationale: "test" }],
+      }),
+    );
+    expect(() => planPort(g, { group: "tu", resolve: clash })).toThrow(/display name/);
+
+    const fresh = parseResolutions(
+      JSON.stringify({
+        version: 1,
+        decisions: [{ gap: "cycle:a,b", action: "merge", name: "z-merged", rationale: "test" }],
+      }),
+    );
+    const plan = planPort(g, { group: "tu", resolve: fresh });
+    expect(plan.modules.map((m) => m.name)).toEqual(expect.arrayContaining(["z", "z-merged"]));
+    const text = renderPlan(plan);
+    expect(validateRunPlanText(text)).toEqual([]);
+    const merged = plan.modules.find((m) => m.name === "z-merged")!;
+    const t = plan.modules.find((m) => m.name === "t")!;
+    expect(epicField(text, t.slug, "Depends on")).toContain(merged.slug);
+  });
+});
+
 // superswarm is not vendored. When SUPERSWARM_DIR points at a checkout,
 // the generated plans go through superswarm's own parser (the one its
 // broker runs at `superswarm start`). Without it this block is reported as

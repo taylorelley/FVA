@@ -393,7 +393,8 @@ describe("review fixes (shim generator)", () => {
     // Box::try_new is unstable, so the emitter allocates fallibly by hand:
     // on allocation failure the prepared value is dropped and NULL returned.
     const lib = gen("struct h; typedef struct h h_t; h_t *mk(int x); void fr(h_t *h);", { free: ["fr"] }).files["src/lib.rs"];
-    expect(lib).toContain("std::alloc::alloc(core::alloc::Layout::new::<safe::H>())");
+    expect(lib).toContain("core::alloc::Layout::new::<safe::H>()");
+    expect(lib).toContain("std::alloc::alloc(fva_layout)");
     expect(lib).toContain("drop(fva_v);");
     expect(lib).not.toContain("Box::new(fva_v)");
   });
@@ -421,6 +422,35 @@ describe("review fixes (shim generator)", () => {
     const r = writeShim(dir, g);
     expect(r.safeKept).toBe(true);
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("review fixes round 2 (shim)", () => {
+  it("rejects integer pointer returns before status/value classification; scalar signed int status stays", () => {
+    expect(() => classify(parseHeader("signed int *lookup(int *out);"))).toThrow(ShimError);
+    expect(() => classify(parseHeader("signed int *lookup(int *out);"))).toThrow(/pointer return/);
+    expect(() => classify(parseHeader("int *lookup(void);"))).toThrow(/pointer return/);
+    expect(classify(parseHeader("signed int read_count(size_t *out);"))[0].kind).toBe("status");
+  });
+
+  it("only accepts a verified outer include guard", () => {
+    const hidden = "#define FEATURE\n#ifndef FEATURE\n#define FEATURE\nint hidden(void);\n#endif\nint visible(void);\n";
+    expect(() => parseHeader(hidden)).toThrow(ShimError);
+    expect(() => parseHeader(hidden)).toThrow(/include guards/);
+    expect(() => parseHeader("#define X 1\n#ifndef X_H\n#define X_H\nint f(void);\n#endif\n")).toThrow(/include guards/);
+    expect(() => parseHeader("int decl(void);\n#ifndef X_H\n#define X_H\nint f(void);\n#endif\n")).toThrow(/include guards/);
+    // A genuine outer guard (comments/includes before it are fine) still works.
+    const ok = parseHeader("/* license */\n#include <stddef.h>\n#ifndef T_H\n#define T_H\nint f(void);\n#endif\n");
+    expect(ok.functions.map((f) => f.name)).toEqual(["f"]);
+  });
+
+  it("special-cases zero-sized handle values before calling alloc", () => {
+    const lib = generateShim(parseHeader("struct h; typedef struct h h_t; h_t *mk(void); void fr(h_t *h);"), "tmod", {
+      free: ["fr"],
+    }).files["src/lib.rs"];
+    expect(lib).toContain(".size() == 0");
+    expect(lib).toContain("NonNull::<u8>::dangling()");
+    expect(lib).toContain("std::alloc::alloc(fva_layout)");
   });
 });
 
@@ -486,6 +516,39 @@ void ctx_free(ctx_t *c);
     expect(existsSync(join(crate, "target", "debug", "libfva_shim_allsubset.a"))).toBe(true);
     kaniTypeCheck(join(crate, "src", "lib.rs"));
     expect(shimCommand(["shim", "--header", header, "--module", "allsubset", "--out", crate, "--free", "ctx_free", "--value", "ctx_add", "--check"], () => undefined)).toBe(0);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a zero-sized handle value constructs, frees, and links from C", () => {
+    const dir = tmp("fva-shim-zst-");
+    const header = join(dir, "zh.h");
+    writeFileSync(
+      header,
+      `#ifndef ZH_H
+#define ZH_H
+struct zh;
+typedef struct zh zh_t;
+zh_t *zh_new(void);
+void zh_free(zh_t *z);
+#endif
+`,
+    );
+    expect(shimCommand(["shim", "--header", header, "--module", "zstmod", "--out", join(dir, "crate"), "--free", "zh_free"], () => undefined)).toBe(0);
+    const crate = join(dir, "crate");
+    writeFileSync(
+      join(crate, "src", "safe.rs"),
+      "pub struct Zh {}\npub fn zh_new() -> Result<Zh, crate::Errno> {\n    Ok(Zh {})\n}\n",
+    );
+    run("rustfmt", ["--check", "--edition", "2021", join(crate, "src", "lib.rs")], crate);
+    run("cargo", ["build", "--quiet"], crate, { RUSTFLAGS: "-D warnings" });
+    const driver = join(dir, "main.c");
+    writeFileSync(
+      driver,
+      '#include <stdio.h>\n#include "zh.h"\nint main(void) {\n    zh_t *z = zh_new();\n    if (z == NULL) return 1;\n    zh_free(z);\n    zh_free(NULL);\n    puts("zst ok");\n    return 0;\n}\n',
+    );
+    const bin = join(dir, "main");
+    run("cc", ["-I", dir, "-o", bin, driver, join(crate, "target", "debug", "libfva_shim_zstmod.a"), "-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl"], dir);
+    expect(run(bin, [], dir)).toContain("zst ok");
     rmSync(dir, { recursive: true, force: true });
   });
 });

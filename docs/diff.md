@@ -113,11 +113,14 @@ digests. A record from an older snapshot (for example a run made under
 previous normalisers, copied after new ones were approved and locked)
 fails the export with an instruction to rerun `fva-mcp diff`; it is
 never sealed on stale counts. Exporting again into the same directory
-is supported: known artifacts are regenerated or removed first (a
-previous bundle's `diff/diff-run.json` when the current export has no
-diff run, prior gate results, and replay-owned trees such as
-`project/diff/results`), and a removal failure aborts the export
-instead of sealing a stale tree. Replay outputs (`replay-report.json`,
+is supported: the bundled `project/` tree is replaced fresh from the
+source on every export (files deleted from the source cannot linger),
+the generated `project/diff/results/diff-run.json` is pruned (configured
+inputs under `diff/results/` are preserved), a previous bundle's
+`diff/diff-run.json` is removed when the current export has none, and a
+removal failure aborts the export instead of sealing a stale tree. The
+record is validated against the bundled snapshot it will be sealed
+beside, and its summary must recompute from its case outcomes. Replay outputs (`replay-report.json`,
 `replay-diff.json`) are never part of the sealed hashes.
 
 `replay.sh` always runs both comparisons — every gate verdict, then

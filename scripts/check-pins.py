@@ -117,10 +117,16 @@ def check(fva, sources, declarations, strict):
         if not isinstance(d, dict):
             errors.append(f"declaration {d!r} is not an object")
             continue
-        missing = [k for k in ("key", "source", "ours", "theirs", "reason") if not d.get(k)]
+        missing = [k for k in ("key", "source", "ours", "theirs") if not d.get(k)]
+        if not (isinstance(d.get("reason"), str) and d["reason"].strip()):
+            missing.append("reason")
         if missing:
             errors.append(f"declaration {d!r} lacks {', '.join(missing)}")
             continue
+        if not isinstance(d["key"], str) or not isinstance(d["source"], str):
+            # Route through main()'s input-error handler (exit 2) instead of
+            # crashing on an unhashable identity or silently ignoring it.
+            raise TypeError(f"declaration key/source must be strings: {d!r}")
         identity = (d["key"], d["source"])
         if identity in declared:
             errors.append(
@@ -204,6 +210,10 @@ def main(argv=None):
                     f"{a.divergences}: expected an object with a 'divergences' list"
                 )
             declarations = data.get("divergences", [])
+        # Inside the handler on purpose: invalid declaration field types
+        # raise here and are classified as input errors (exit 2), while
+        # comparison failures are returned as errors (exit 1).
+        rows, errors, warnings = check(fva, sources, declarations, a.strict)
     except SystemExit as e:
         # read_open_pdd raises SystemExit(message) for an empty/missing
         # checkout; documented input errors are exit 2, not drift (1).
@@ -212,7 +222,6 @@ def main(argv=None):
     except (OSError, ValueError, AttributeError, TypeError, KeyError) as e:
         print(f"check-pins: input error: {e}", file=sys.stderr)
         return 2
-    rows, errors, warnings = check(fva, sources, declarations, a.strict)
 
     if a.json:
         print(json.dumps({"read": read, "rows": rows, "errors": errors, "warnings": warnings}, indent=2))

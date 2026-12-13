@@ -132,11 +132,13 @@ describe("draft intent files from legacy candidates (issue #5)", () => {
     expect(readFileSync(join(out, "fooFn", "intent.md"), "utf-8")).toBe(text);
   });
 
-  it("legacy candidate-id migration is consumed: a later CAND-001 does not inherit the old ID", () => {
+  it("legacy IDs are reserved, never migrated blindly: renumber-before-migration does not inherit", () => {
     const root = mkdtempSync(join(tmpdir(), "fva-intent-"));
     const y: Candidate = { id: "CAND-001", origin: "eva", statement: "y ∈ {{ NULL }}", evidence: ".fva/assess/eva-fooFn.txt", falsified: false, entryPoint: "fooFn" };
     writeCandidates(root, [y]);
-    // Seed a legacy (pre-stable-key) map: CAND-001 -> FOOFN-01.
+    // Seed a legacy (pre-stable-key) map: CAND-001 -> FOOFN-01 for statement x.
+    // Reassessment renumbered candidates before any migration could confirm
+    // identity, so y (now CAND-001) must NOT inherit x's FOOFN-01.
     const mapDir = join(root, ".fva", "assess");
     mkdirSync(mapDir, { recursive: true });
     writeFileSync(join(mapDir, "intent-ids.json"), JSON.stringify({ "CAND-001": "FOOFN-01" }));
@@ -144,18 +146,22 @@ describe("draft intent files from legacy candidates (issue #5)", () => {
     const idOf = (text: string, cand: string) => text.split(/^### /m).find((s) => s.includes(`Candidate: ${cand} `))?.split("\n")[0];
     emitIntentDrafts(root, out);
     const first = readFileSync(join(out, "fooFn", "intent.md"), "utf-8");
-    expect(idOf(first, "CAND-001")).toBe("FOOFN-01");
+    const yId = idOf(first, "CAND-001");
+    expect(yId).toBeTruthy();
+    expect(yId).not.toBe("FOOFN-01");
     const persisted = JSON.parse(readFileSync(join(mapDir, "intent-ids.json"), "utf-8")) as Record<string, string>;
-    expect(persisted["CAND-001"]).toBeUndefined();
-    expect(Object.values(persisted)).toContain("FOOFN-01");
-    // Later run: w is renumbered CAND-001, y moves to CAND-002. w must not
-    // inherit FOOFN-01; y keeps it via its identity key.
+    // Legacy ID stays reserved (never allocated to another statement).
+    expect(persisted["CAND-001"]).toBe("FOOFN-01");
+    expect(Object.values(persisted)).toContain(yId);
+    // Later run: w is CAND-001, y renumbered CAND-002. y keeps its fresh
+    // identity-keyed ID; w gets yet another; FOOFN-01 is still unused live.
     const w: Candidate = { ...y, id: "CAND-001", statement: "w ∈ {{ NULL }}" };
     writeCandidates(root, [w, { ...y, id: "CAND-002" }]);
     emitIntentDrafts(root, out);
     const second = readFileSync(join(out, "fooFn", "intent.md"), "utf-8");
-    expect(idOf(second, "CAND-002")).toBe("FOOFN-01");
+    expect(idOf(second, "CAND-002")).toBe(yId);
     expect(idOf(second, "CAND-001")).not.toBe("FOOFN-01");
+    expect(idOf(second, "CAND-001")).not.toBe(yId);
   });
 
   it("format check mirrors open-pdd: missing labels, bad labels, duplicates, no requirements", () => {

@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildGsn, claimApprovalEvidence, evaluate, evidenceFingerprint, gsnSvg, loadContext, loadProfile, matrix, matrixCsv, matrixMarkdown, recordClaimApproval } from "../src/assurance.js";
-import { applyExceptions, dependencyFingerprint, exceptionAssumptions, parseCargoAudit, parseCargoDeny } from "../src/supplychain.js";
-import { repairIdentity } from "../src/loop.js";
+import { buildGsn, bundleIntegrityProblems, claimApprovalEvidence, evaluate, evidenceFingerprint, gsnSvg, loadContext, loadProfile, matrix, matrixCsv, matrixMarkdown, recordClaimApproval } from "../src/assurance.js";
+import { applyExceptions, assertDependencyComponentsUnchanged, dependencyComponents, dependencyFingerprint, exceptionAssumptions, parseCargoAudit, parseCargoDeny } from "../src/supplychain.js";
+import { reconcileInterruptedRepairs, repairIdentity } from "../src/loop.js";
+import { Ledger } from "../src/ledger.js";
 import { setupFauxModel } from "../src/model.js";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 
@@ -234,6 +235,125 @@ describe("GSN assurance case (issue #8)", () => {
     expect(evaluate(loadContext(dir, root), "gate:verify").ok).toBe(true);
   });
 
+  it("format-3 manifest with missing/malformed hashes is an integrity problem, not legacy", () => {
+    const { dir, root } = bundle({ verifyPass: true });
+    const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf-8"));
+    delete manifest.hashes;
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
+    let r = evaluate(loadContext(dir, root), "gate:verify");
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/integrity/);
+    manifest.hashes = "not-a-map";
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
+    r = evaluate(loadContext(dir, root), "gate:verify");
+    expect(r.ok).toBe(false);
+    // Actual legacy: format_version 2 without hashes keeps legacy fallback.
+    delete manifest.hashes;
+    manifest.format_version = 2;
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
+    expect(evaluate(loadContext(dir, root), "gate:verify").ok).toBe(true);
+    expect(bundleIntegrityProblems(loadContext(dir, root))).toEqual([]);
+  });
+
+  it("non-string manifest digest (null) for a loaded file is an integrity problem", () => {
+    const { dir, root } = bundle({ verifyPass: true });
+    const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf-8"));
+    manifest.hashes["receipt.json"] = null;
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
+    const r = evaluate(loadContext(dir, root), "gate:verify");
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/integrity/);
+  });
+
+  it("loadContext snapshots each file once: later on-disk edits do not leak into the context", () => {
+    const { dir, root } = bundle();
+    const ctx = loadContext(dir, root);
+    // Tamper after load: selector must still describe the snapshot bytes.
+    writeFileSync(join(dir, "sbom.cdx.json"), JSON.stringify({ components: [{ name: "a" }, { name: "b" }, { name: "c" }], metadata: { properties: [] } }));
+    const r = evaluate(ctx, "sbom");
+    expect(r.detail).toContain("1 components");
+  });
+
+  it("nonclean diff run is visible but cannot support G-EQ-diff approval; clean run can", () => {
+    const dirty = bundle({ diff: { equal: 1, diverged: 1 } });
+    const gsn = buildGsn(loadContext(dirty.dir, dirty.root));
+    expect(gsn.nodes.some((n) => n.id === "Sn-EQ-diff")).toBe(true); // visible for diagnosis
+    expect(claimApprovalEvidence(loadContext(dirty.dir, dirty.root), "G-EQ-diff")).toEqual([]);
+    expect(() => recordClaimApproval(dirty.root, loadContext(dirty.dir, dirty.root), "G-EQ-diff", "A. Reviewer")).toThrow(/no evidence/);
+    // Summary claims clean but a case diverged: recomputed counts win.
+    const lying = bundle({ diff: { equal: 1, diverged: 0 } });
+    const run = JSON.parse(readFileSync(join(lying.dir, "diff", "diff-run.json"), "utf-8"));
+    run.cases[0].result.differential.outcome = "diverged";
+    writeFileSync(join(lying.dir, "diff", "diff-run.json"), JSON.stringify(run));
+    expect(claimApprovalEvidence(loadContext(lying.dir, lying.root), "G-EQ-diff")).toEqual([]);
+    // Clean run remains eligible.
+    const clean = bundle({ diff: { equal: 2, diverged: 0 } });
+    recordClaimApproval(clean.root, loadContext(clean.dir, clean.root), "G-EQ-diff", "A. Reviewer");
+    expect(buildGsn(loadContext(clean.dir, clean.root)).nodes.find((n) => n.id === "G-EQ-diff")!.status).toBe("developed");
+  });
+
+  it("interrupted repair application reconciles on restart (applied / not applied / refused)", () => {
+    const seed = (decision: "yes" | "no" | null) => {
+      const root = mkdtempSync(join(tmpdir(), "fva-ledger-"));
+      const ledger = new Ledger(root, root);
+      const req = ledger.requestApproval("apply_repair", "Apply repair REP-gate:verify-1");
+      if (decision) ledger.decideApproval(req.id, decision);
+      const ob = ledger.obligation("gate:verify");
+      ob.status = "failed";
+      ob.pendingRepair = {
+        id: "REP-gate:verify-1",
+        obligation: "gate:verify",
+        diff: "--- a\n+++ b\n",
+        rationale: "fix",
+        proposedAt: new Date().toISOString(),
+        proposedBy: { model: "m1", endpoint: "e1" },
+        applying: { approval: req.id, startedAt: new Date().toISOString() },
+      } as never;
+      ledger.save("seed applying repair");
+      return { root, req };
+    };
+    // Applied: completion record reconstructed with approval link.
+    {
+      const { root, req } = seed("yes");
+      const done = reconcileInterruptedRepairs(new Ledger(root, root), () => true);
+      expect(done).toEqual(["REP-gate:verify-1"]);
+      const reloaded = new Ledger(root, root);
+      expect(reloaded.changes).toHaveLength(1);
+      expect(reloaded.changes[0]).toMatchObject({ repair: "REP-gate:verify-1", approval: req.id, proposedBy: { model: "m1", endpoint: "e1" } });
+      expect(reloaded.obligations["gate:verify"].pendingRepair).toBeUndefined();
+    }
+    // Not applied: no completed record, in-progress marker discarded.
+    {
+      const { root } = seed("yes");
+      expect(reconcileInterruptedRepairs(new Ledger(root, root), () => false)).toEqual([]);
+      const reloaded = new Ledger(root, root);
+      expect(reloaded.changes).toEqual([]);
+      expect((reloaded.obligations["gate:verify"].pendingRepair as never as { applying?: unknown } | undefined)?.applying).toBeUndefined();
+    }
+    // Refused: no completed record even if a check would pass.
+    {
+      const { root } = seed("no");
+      expect(reconcileInterruptedRepairs(new Ledger(root, root), () => true)).toEqual([]);
+      expect(new Ledger(root, root).changes).toEqual([]);
+    }
+  });
+
+  it("agent:model-identity stays open while an application awaits reconciliation", () => {
+    const { dir, root } = bundle();
+    const ledger = new Ledger(root, root);
+    const req = ledger.requestApproval("apply_repair", "Apply repair REP-x");
+    ledger.decideApproval(req.id, "yes");
+    const ob = ledger.obligation("gate:verify");
+    ob.pendingRepair = { id: "REP-x", obligation: "gate:verify", diff: "d", rationale: "r", proposedAt: new Date().toISOString(), proposedBy: { model: "m", endpoint: "e" }, applying: { approval: req.id, startedAt: new Date().toISOString() } } as never;
+    ledger.save("applying");
+    let r = evaluate(loadContext(dir, root), "agent:model-identity");
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/reconcil/);
+    ledger.recordChange({ repair: "REP-x", obligation: "gate:verify", approval: req.id, proposedBy: { model: "m", endpoint: "e" }, appliedAt: new Date().toISOString() });
+    r = evaluate(loadContext(dir, root), "agent:model-identity");
+    expect(r.ok).toBe(true);
+  });
+
   it("repair identity comes from the producing model instance, not the config", () => {
     const faux = setupFauxModel([fauxAssistantMessage("scripted")]);
     expect(repairIdentity(faux, { model: "cfg-model", endpoint: "http://cfg" })).toEqual({ model: "faux-stub", endpoint: "recorded stub (no endpoint)" });
@@ -298,7 +418,7 @@ describe("dependency review findings (issue #9)", () => {
       writeFileSync(join(root, ".fva", "supply-chain.json"), JSON.stringify(r));
     };
     // A clean report produced for a different project must not meet GEN-10.
-    write({ tools, findings: [], dependencyFingerprint: dependencyFingerprint(other) });
+    write({ tools, findings: [], dependencyComponents: dependencyComponents(other) });
     let r = evaluate(loadContext(dir, root), "dependency-review");
     expect(r.ok).toBe(false);
     expect(r.detail).toMatch(/different|not bound/);
@@ -307,10 +427,56 @@ describe("dependency review findings (issue #9)", () => {
     r = evaluate(loadContext(dir, root), "dependency-review");
     expect(r.ok).toBe(false);
     expect(r.detail).toMatch(/not bound/);
-    // A report fingerprinted for this bundled project meets it.
+    // A legacy string-fingerprint-only report is likewise not bound
+    // (components cannot be verified from the combined string alone).
     write({ tools, findings: [], dependencyFingerprint: dependencyFingerprint(proj) });
     r = evaluate(loadContext(dir, root), "dependency-review");
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/not bound/);
+    // A report with components matching this bundled project meets it.
+    write({ tools, findings: [], dependencyComponents: dependencyComponents(proj) });
+    r = evaluate(loadContext(dir, root), "dependency-review");
     expect(r.ok).toBe(true);
+  });
+
+  it("governing ancestor Cargo.lock is fingerprinted for member projects", () => {
+    const ws = mkdtempSync(join(tmpdir(), "fva-ws-"));
+    writeFileSync(join(ws, "Cargo.lock"), "lock-v1\n");
+    const member = join(ws, "crates", "demo");
+    mkdirSync(member, { recursive: true });
+    writeFileSync(join(member, "Cargo.toml"), "[package]\nname=\"demo\"\n");
+    mkdirSync(join(ws, ".git"));
+    const comps = dependencyComponents(member);
+    expect(comps.lock).toBe(createHash("sha256").update("lock-v1\n").digest("hex"));
+    expect(comps.lock).toBe(dependencyComponents(ws).lock);
+    // Bundle side: export copies the governing lock to project/Cargo.lock,
+    // so a member-project report now matches the bundled fingerprint.
+    const { dir, root } = bundle();
+    const proj = join(dir, "project");
+    mkdirSync(proj);
+    writeFileSync(join(proj, "Cargo.lock"), "lock-v1\n");
+    writeFileSync(join(proj, "Cargo.toml"), "[package]\nname=\"demo\"\n");
+    const tools = ["cargo-audit", "cargo-deny", "cargo-vet"].map((t) => ({ tool: t, ran: true, detail: "exit 0" }));
+    mkdirSync(join(root, ".fva"), { recursive: true });
+    writeFileSync(join(root, ".fva", "supply-chain.json"), JSON.stringify({ tools, findings: [], dependencyComponents: comps }));
+    expect(evaluate(loadContext(dir, root), "dependency-review").ok).toBe(true);
+  });
+
+  it("cargo-vet config/audits are fingerprint components; changed inputs are rejected", () => {
+    const proj = mkdtempSync(join(tmpdir(), "fva-vet-"));
+    writeFileSync(join(proj, "Cargo.toml"), "[package]\nname=\"demo\"\n");
+    const store = join(proj, "supply-chain");
+    mkdirSync(store);
+    writeFileSync(join(store, "config.toml"), "version = 1\n");
+    writeFileSync(join(store, "audits.toml"), "audits = []\n");
+    const before = dependencyComponents(proj);
+    expect(before["vet-config"]).toBe(createHash("sha256").update("version = 1\n").digest("hex"));
+    expect(before["vet-audits"]).toBe(createHash("sha256").update("audits = []\n").digest("hex"));
+    expect(() => assertDependencyComponentsUnchanged(before, before)).not.toThrow();
+    writeFileSync(join(store, "audits.toml"), "audits = ['x']\n");
+    const after = dependencyComponents(proj);
+    expect(after["vet-audits"]).not.toBe(before["vet-audits"]);
+    expect(() => assertDependencyComponentsUnchanged(before, after)).toThrow(/changed/);
   });
 });
 

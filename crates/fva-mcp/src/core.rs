@@ -305,13 +305,15 @@ impl Core {
             "compare.py",
             "manifest.json",
         ];
-        // The project copy keeps the diff config, never replay-owned
-        // output (diff results, gate results, build output): replay
-        // regenerates those in place, and verify treats them as
-        // never-sealed. Removal failure aborts before anything is sealed.
-        for stale in ["project/diff/results", "project/pdd", "project/target"] {
-            remove_tree_strict(&out_dir.join(stale))?;
-        }
+        // The project copy keeps the diff config and its configured
+        // inputs, never the generated diff run record: replay regenerates
+        // that in place, and verify treats it as never-sealed. Only the
+        // generated output is pruned — a configured input that happens
+        // to live under diff/results/ (e.g. normalisers at
+        // "results/rules.json") is preserved, in the bundle as in the
+        // live tree. (copy_project already replaced the whole tree, so
+        // gate/build output from a previous replay cannot linger.)
+        prune_generated_diff_results(&out_dir.join("project/diff"))?;
         // A differential run (issue #2), when the project has one: the
         // record goes next to the receipt and replay re-runs it — but
         // only if it describes the snapshot being exported. When the
@@ -558,19 +560,54 @@ fn remove_tree_strict(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Verify a diff run record describes the diff snapshot currently in
-/// `config_dir/diff`: the normaliser digest, the config and corpus
-/// digests, the included case ids and every per-case digest must match
-/// the inputs on disk. A record without binding fields (written before
-/// they existed) cannot be verified and is refused the same way. The
-/// error always tells the user to rerun the diff.
-fn verify_diff_run_binding(config_dir: &Path, record: &Value) -> Result<(), String> {
-    let diff_dir = config_dir.join("diff");
+/// Remove only the generated diff run record from a bundled diff tree,
+/// preserving every configured input: the normalisers file and the
+/// corpus (wherever the bundled config resolves them — including under
+/// `results/`). When the bundled config cannot be loaded, the known
+/// generated output is still pruned.
+fn prune_generated_diff_results(bundled_diff: &Path) -> Result<(), String> {
+    if !bundled_diff.is_dir() {
+        return Ok(());
+    }
+    let generated_rel = crate::diff::RUN_FILE;
+    let preserved: Vec<String> = match crate::diff::DiffSetup::load(bundled_diff) {
+        Ok(setup) => vec![
+            setup.config.normalisers.clone(),
+            setup.config.corpus.clone(),
+        ],
+        Err(_) => Vec::new(),
+    };
+    let norm = |p: &str| p.trim_start_matches("./").trim_end_matches('/').to_string();
+    let generated = norm(generated_rel);
+    let is_input = preserved.iter().any(|p| {
+        let p = norm(p);
+        generated == p || generated.starts_with(&format!("{p}/"))
+    });
+    if !is_input {
+        remove_tree_strict(&bundled_diff.join(crate::diff::RUN_FILE))?;
+    }
+    Ok(())
+}
+
+/// Verify a diff run record describes the snapshot in `snapshot_diff`
+/// (the BUNDLED project copy, never the live tree — a corpus change
+/// between the project copy and this check must fail, not seal a
+/// record against the wrong corpus): the normaliser digest, the config
+/// and corpus digests, the included case ids, every per-case digest,
+/// exactly one result per expected case, and a summary that recomputes
+/// from the case outcomes. A record without binding fields (written
+/// before they existed) cannot be verified and is refused the same way.
+/// The error always tells the user to rerun the diff (in `live_diff`).
+fn verify_diff_run_binding(
+    snapshot_diff: &Path,
+    record: &Value,
+    live_diff: &Path,
+) -> Result<(), String> {
     let rerun = format!(
         "rerun `fva-mcp diff --config {}` before exporting",
-        diff_dir.display()
+        live_diff.display()
     );
-    let setup = crate::diff::DiffSetup::load(&diff_dir).map_err(|e| {
+    let setup = crate::diff::DiffSetup::load(snapshot_diff).map_err(|e| {
         format!("cannot verify the diff run record against the current snapshot ({e}); {rerun}")
     })?;
     let field = |name: &str| -> Result<String, String> {
@@ -632,15 +669,72 @@ fn verify_diff_run_binding(config_dir: &Path, record: &Value) -> Result<(), Stri
             }
         }
     }
+    // Exactly one result per expected case, and a summary that matches
+    // the case outcomes it seals: a divergent case under a clean
+    // summary must not export (a genuine divergent record, with an
+    // honest summary, still does).
+    if recorded_cases.len() != setup.cases.len() {
+        return Err(format!(
+            "diff run record does not describe the current diff snapshot: \
+             it carries {} case result(s) for {} expected case(s); {rerun}",
+            recorded_cases.len(),
+            setup.cases.len()
+        ));
+    }
+    let (mut equal, mut diverged, mut oracle_failed) = (0u64, 0u64, 0u64);
+    let mut seen: Vec<&str> = Vec::new();
+    for c in recorded_cases {
+        let id = c["case_id"].as_str().ok_or_else(|| {
+            format!("diff run record carries a case result with no case_id; {rerun}")
+        })?;
+        if seen.contains(&id) {
+            return Err(format!(
+                "diff run record does not describe the current diff snapshot: \
+                 case {id} appears more than once; {rerun}"
+            ));
+        }
+        seen.push(id);
+        match c["result"]["differential"]["outcome"].as_str() {
+            Some("equal") => equal += 1,
+            Some("diverged") => diverged += 1,
+            Some("oracle-failed") => oracle_failed += 1,
+            other => {
+                return Err(format!(
+                    "diff run record does not describe the current diff snapshot: \
+                     case {id} has invalid outcome {other:?}; {rerun}"
+                ))
+            }
+        }
+    }
+    let summary = record["summary"].as_object().ok_or_else(|| {
+        format!("diff run record carries no summary binding (stale or pre-binding record); {rerun}")
+    })?;
+    for (key, want) in [
+        ("equal", equal),
+        ("diverged", diverged),
+        ("oracle_failed", oracle_failed),
+    ] {
+        if summary[key].as_u64() != Some(want) {
+            return Err(format!(
+                "diff run record summary contradicts its case results: \
+                 summary {key} is {:?}, the cases recompute to {want}; {rerun}",
+                summary[key]
+            ));
+        }
+    }
     Ok(())
 }
 
 /// Copy the current diff run record into the bundle (after verifying it
-/// binds to the snapshot being exported), or remove a stale record from
-/// a previous export into the same directory when this export has none.
-/// Returns whether a record was copied.
+/// binds to the BUNDLED snapshot in `out/project/diff`), or remove a
+/// stale record from a previous export into the same directory when
+/// this export has none. The validated bytes are written verbatim —
+/// the file is never reopened, so a concurrent diff run replacing the
+/// record cannot make export seal unvalidated bytes. Returns whether a
+/// record was copied.
 fn sync_diff_run(config_dir: &Path, out_dir: &Path) -> Result<bool, String> {
-    let diff_run = config_dir.join("diff").join(crate::diff::RUN_FILE);
+    let live_diff = config_dir.join("diff");
+    let diff_run = live_diff.join(crate::diff::RUN_FILE);
     let dest = out_dir.join("diff/diff-run.json");
     if diff_run.is_file() {
         let text = std::fs::read_to_string(&diff_run)
@@ -648,12 +742,13 @@ fn sync_diff_run(config_dir: &Path, out_dir: &Path) -> Result<bool, String> {
         let record: Value = serde_json::from_str(&text).map_err(|e| {
             format!(
                 "diff run record is not valid JSON ({e}); rerun `fva-mcp diff --config {}` before exporting",
-                config_dir.join("diff").display()
+                live_diff.display()
             )
         })?;
-        verify_diff_run_binding(config_dir, &record)?;
+        verify_diff_run_binding(&out_dir.join("project/diff"), &record, &live_diff)?;
         std::fs::create_dir_all(dest.parent().expect("has parent")).map_err(|e| format!("{e}"))?;
-        std::fs::copy(&diff_run, &dest).map_err(|e| format!("cannot copy the diff run: {e}"))?;
+        std::fs::write(&dest, &text)
+            .map_err(|e| format!("cannot write the diff run {}: {e}", dest.display()))?;
         Ok(true)
     } else {
         remove_tree_strict(&dest)?;
@@ -661,8 +756,24 @@ fn sync_diff_run(config_dir: &Path, out_dir: &Path) -> Result<bool, String> {
     }
 }
 
-/// Copy the verified project (everything except the generated results).
+/// Replace the bundled project copy with a fresh copy of the source
+/// (everything except generated results): the destination tree is
+/// cleared first, so files deleted from the source since a previous
+/// export into this directory (a removed corpus case, say) cannot
+/// linger and be sealed again. Re-export and fresh export coincide.
 fn copy_project(config_dir: &Path, to: &Path) -> Result<(), String> {
+    let same_tree = config_dir
+        .canonicalize()
+        .ok()
+        .zip(to.canonicalize().ok())
+        .is_some_and(|(a, b)| a == b);
+    if same_tree {
+        return Err(format!(
+            "refusing to replace the project copy: destination {} is the source project itself",
+            to.display()
+        ));
+    }
+    remove_tree_strict(to)?;
     std::fs::create_dir_all(to).map_err(|e| format!("cannot create {to:?}: {e}"))?;
     for e in
         std::fs::read_dir(config_dir).map_err(|e| format!("cannot read {config_dir:?}: {e}"))?
@@ -1082,7 +1193,29 @@ mod tests {
             "config_sha256": setup.config_sha256(),
             "corpus_sha256": setup.corpus_sha256(),
             "case_ids": ["C1"],
-            "cases": [{"case_id": "C1", "case_sha256": crate::diff::DiffSetup::case_sha256(&setup.cases[0])}]
+            "summary": {"equal": 1, "diverged": 0, "oracle_failed": 0},
+            "cases": [{"case_id": "C1", "case_sha256": crate::diff::DiffSetup::case_sha256(&setup.cases[0]), "result": {"differential": {"outcome": "equal"}}}]
+        })
+    }
+
+    fn record_for_setup(setup: &crate::diff::DiffSetup, outcome: &str) -> Value {
+        let n = setup.cases.len() as u64;
+        let summary = match outcome {
+            "equal" => serde_json::json!({"equal": n, "diverged": 0, "oracle_failed": 0}),
+            "diverged" => serde_json::json!({"equal": 0, "diverged": n, "oracle_failed": 0}),
+            _ => serde_json::json!({"equal": 0, "diverged": 0, "oracle_failed": n}),
+        };
+        serde_json::json!({
+            "normalisers_sha256": setup.normalisers_sha256,
+            "config_sha256": setup.config_sha256(),
+            "corpus_sha256": setup.corpus_sha256(),
+            "case_ids": setup.cases.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+            "summary": summary,
+            "cases": setup.cases.iter().map(|c| serde_json::json!({
+                "case_id": c.id,
+                "case_sha256": crate::diff::DiffSetup::case_sha256(c),
+                "result": {"differential": {"outcome": outcome}}
+            })).collect::<Vec<_>>()
         })
     }
 
@@ -1103,21 +1236,252 @@ mod tests {
             serde_json::to_string(&record).unwrap(),
         )
         .unwrap();
+        // Stage the bundled snapshot the way export does (fresh copy),
+        // then the same-snapshot record verifies against it.
+        copy_project(config.path(), &out.path().join("project")).unwrap();
         assert!(sync_diff_run(config.path(), out.path()).unwrap());
         assert!(out.path().join("diff/diff-run.json").is_file());
         // Normalisers edited after the run (the V1-run/V2-lock case):
+        // once the new tree is the one being exported, the old record is
         // refused with a rerun instruction, nothing silently sealed.
         std::fs::write(
             config.path().join("diff/normalisers.json"),
             r#"{"stdout":[]}"#,
         )
         .unwrap();
+        copy_project(config.path(), &out.path().join("project")).unwrap();
         let err = sync_diff_run(config.path(), out.path()).unwrap_err();
         assert!(err.contains("rerun"), "{err}");
         assert!(
             err.contains("does not describe the current diff snapshot"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn copy_project_replaces_the_destination_tree() {
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("a.txt"), "new").unwrap();
+        std::fs::create_dir_all(src.path().join("corpus")).unwrap();
+        std::fs::write(src.path().join("corpus/A.json"), "{}").unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let dest = out.path().join("project");
+        std::fs::create_dir_all(dest.join("corpus")).unwrap();
+        std::fs::write(dest.join("corpus/B.json"), "{}").unwrap();
+        std::fs::write(dest.join("a.txt"), "old").unwrap();
+        copy_project(src.path(), &dest).unwrap();
+        assert!(
+            !dest.join("corpus/B.json").exists(),
+            "deleted source file lingers"
+        );
+        assert_eq!(std::fs::read_to_string(dest.join("a.txt")).unwrap(), "new");
+    }
+
+    #[test]
+    fn sync_rejects_a_record_whose_summary_contradicts_its_cases() {
+        let config = minimal_project_with_diff();
+        let out = tempfile::tempdir().unwrap();
+        let mut record = record_for_current_snapshot(config.path());
+        // Case diverged, summary claims a clean run: must be refused.
+        record["cases"][0]["result"]["differential"]["outcome"] = "diverged".into();
+        std::fs::write(
+            config.path().join("diff/results/diff-run.json"),
+            serde_json::to_string(&record).unwrap(),
+        )
+        .unwrap();
+        copy_project(config.path(), &out.path().join("project")).unwrap();
+        let err = sync_diff_run(config.path(), out.path()).unwrap_err();
+        assert!(err.contains("summary"), "{err}");
+        // Duplicate results for one case are not "exactly one per case".
+        let mut dup = record_for_current_snapshot(config.path());
+        let case = dup["cases"][0].clone();
+        dup["cases"].as_array_mut().unwrap().push(case);
+        dup["summary"] = serde_json::json!({"equal": 2, "diverged": 0, "oracle_failed": 0});
+        std::fs::write(
+            config.path().join("diff/results/diff-run.json"),
+            serde_json::to_string(&dup).unwrap(),
+        )
+        .unwrap();
+        assert!(sync_diff_run(config.path(), out.path()).is_err());
+        // A genuine divergent record (honest summary) still exports.
+        let setup = crate::diff::DiffSetup::load(&config.path().join("diff")).unwrap();
+        let genuine = record_for_setup(&setup, "diverged");
+        std::fs::write(
+            config.path().join("diff/results/diff-run.json"),
+            serde_json::to_string(&genuine).unwrap(),
+        )
+        .unwrap();
+        assert!(sync_diff_run(config.path(), out.path()).unwrap());
+    }
+
+    #[test]
+    fn sync_validates_against_the_bundled_snapshot_not_the_live_tree() {
+        let config = minimal_project_with_diff();
+        let out = tempfile::tempdir().unwrap();
+        let record = record_for_current_snapshot(config.path());
+        std::fs::write(
+            config.path().join("diff/results/diff-run.json"),
+            serde_json::to_string(&record).unwrap(),
+        )
+        .unwrap();
+        // Export copies the project (snapshot A)…
+        copy_project(config.path(), &out.path().join("project")).unwrap();
+        // …then the live corpus changes and a fresh run records B. The
+        // B record must not seal against the bundled A snapshot.
+        std::fs::write(
+            config.path().join("diff/corpus/c1.json"),
+            r#"{"id":"C1","stdin":"changed"}"#,
+        )
+        .unwrap();
+        let record_b = record_for_current_snapshot(config.path());
+        std::fs::write(
+            config.path().join("diff/results/diff-run.json"),
+            serde_json::to_string(&record_b).unwrap(),
+        )
+        .unwrap();
+        let err = sync_diff_run(config.path(), out.path()).unwrap_err();
+        assert!(err.contains("rerun"), "{err}");
+    }
+
+    fn fake_pdd_core(dir: &Path) -> Core {
+        let pdd = dir.join("fake-pdd");
+        std::fs::write(
+            &pdd,
+            "#!/bin/sh\nout=\"\"; json=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in --out) out=\"$2\"; shift 2;; --json) json=\"$2\"; shift 2;; *) shift;; esac; done\necho receipt > \"$out\"\necho '{\"run\":{\"gates\":[]}}' > \"$json\"\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&pdd, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let secret_path = dir.join("secret");
+        std::fs::write(&secret_path, "export-test-secret").unwrap();
+        Core {
+            open_pdd: pdd,
+            secret_path,
+        }
+    }
+
+    fn export_ok(core: &Core, config: &Path, out: &Path) -> Result<String, String> {
+        std::fs::create_dir_all(out).unwrap();
+        let out = out.canonicalize().unwrap();
+        let token = core.issue_token("export", &out.display().to_string())?;
+        core.export_evidence(config, &token, &out)
+    }
+
+    fn tree_bytes(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        fn walk(base: &Path, d: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let e = e.unwrap();
+                let p = e.path();
+                if e.file_type().unwrap().is_dir() {
+                    walk(base, &p, out);
+                } else {
+                    let rel = p
+                        .strip_prefix(base)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    if rel != "manifest.json" && rel != "provenance.intoto.json" {
+                        out.insert(rel, std::fs::read(&p).unwrap());
+                    }
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        if root.is_dir() {
+            walk(root, root, &mut out);
+        }
+        out
+    }
+
+    fn export_source() -> tempfile::TempDir {
+        let src = tempfile::tempdir().unwrap();
+        let diff = src.path().join("diff");
+        std::fs::create_dir_all(diff.join("corpus")).unwrap();
+        std::fs::create_dir_all(diff.join("results")).unwrap();
+        std::fs::write(
+            diff.join("diff.json"),
+            r#"{"oracle":{"name":"legacy","command":["true"]},"candidate":{"name":"port","command":["true"]}}"#,
+        )
+        .unwrap();
+        std::fs::write(diff.join("normalisers.json"), "{}").unwrap();
+        std::fs::write(diff.join("corpus/A.json"), r#"{"id":"A"}"#).unwrap();
+        std::fs::write(diff.join("corpus/B.json"), r#"{"id":"B"}"#).unwrap();
+        let setup = crate::diff::DiffSetup::load(&diff).unwrap();
+        std::fs::write(
+            diff.join("results/diff-run.json"),
+            serde_json::to_string_pretty(&record_for_setup(&setup, "equal")).unwrap(),
+        )
+        .unwrap();
+        src
+    }
+
+    #[test]
+    fn reexport_after_deleting_a_corpus_case_matches_a_fresh_export() {
+        let core_dir = tempfile::tempdir().unwrap();
+        let core = fake_pdd_core(core_dir.path());
+        let src = export_source();
+        let bundles = tempfile::tempdir().unwrap();
+        let out = bundles.path().join("bundle");
+        export_ok(&core, src.path(), &out).unwrap();
+        assert!(out.join("project/diff/corpus/B.json").is_file());
+        // Delete case B, rerun the remaining corpus, re-export same dir.
+        std::fs::remove_file(src.path().join("diff/corpus/B.json")).unwrap();
+        let setup = crate::diff::DiffSetup::load(&src.path().join("diff")).unwrap();
+        std::fs::write(
+            src.path().join("diff/results/diff-run.json"),
+            serde_json::to_string_pretty(&record_for_setup(&setup, "equal")).unwrap(),
+        )
+        .unwrap();
+        export_ok(&core, src.path(), &out).unwrap();
+        assert!(
+            !out.join("project/diff/corpus/B.json").exists(),
+            "deleted case B must not be sealed again"
+        );
+        assert!(out.join("project/diff/corpus/A.json").is_file());
+        // Re-export == fresh export (modulo manifest/provenance stamps).
+        let fresh = bundles.path().join("fresh");
+        export_ok(&core, src.path(), &fresh).unwrap();
+        assert_eq!(tree_bytes(&out), tree_bytes(&fresh));
+    }
+
+    #[test]
+    fn export_preserves_configured_normalisers_under_results() {
+        let core_dir = tempfile::tempdir().unwrap();
+        let core = fake_pdd_core(core_dir.path());
+        let src = tempfile::tempdir().unwrap();
+        let diff = src.path().join("diff");
+        std::fs::create_dir_all(diff.join("corpus")).unwrap();
+        std::fs::create_dir_all(diff.join("results")).unwrap();
+        std::fs::write(
+            diff.join("diff.json"),
+            r#"{"oracle":{"name":"legacy","command":["true"]},"candidate":{"name":"port","command":["true"]},"normalisers":"results/rules.json"}"#,
+        )
+        .unwrap();
+        std::fs::write(diff.join("results/rules.json"), "{}").unwrap();
+        std::fs::write(diff.join("corpus/C1.json"), r#"{"id":"C1"}"#).unwrap();
+        let setup = crate::diff::DiffSetup::load(&diff).unwrap();
+        std::fs::write(
+            diff.join("results/diff-run.json"),
+            serde_json::to_string_pretty(&record_for_setup(&setup, "equal")).unwrap(),
+        )
+        .unwrap();
+        let bundles = tempfile::tempdir().unwrap();
+        let out = bundles.path().join("bundle");
+        export_ok(&core, src.path(), &out).unwrap();
+        // Configured input preserved in bundle and live tree; generated
+        // run record pruned from the bundled project only.
+        assert_eq!(
+            std::fs::read_to_string(out.join("project/diff/results/rules.json")).unwrap(),
+            "{}"
+        );
+        assert!(src.path().join("diff/results/rules.json").is_file());
+        assert!(!out.join("project/diff/results/diff-run.json").exists());
+        assert!(out.join("diff/diff-run.json").is_file());
+        crate::diff::DiffSetup::load(&out.join("project/diff"))
+            .expect("bundled diff config must load its normalisers");
     }
 
     #[test]

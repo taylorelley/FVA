@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { updateCandidates } from "./review.js";
 
 export type Depth = "quick" | "standard" | "deep";
 
@@ -252,6 +253,11 @@ export interface Candidate {
   /** Divergences: the requirement, case and replay command. */
   requirement?: string;
   caseId?: string;
+  /** Divergences: structured queue identity (stable dedup across runs). */
+  diffProjectId?: string;
+  caseSha256?: string;
+  normalisersSha256?: string;
+  diffOutcome?: "diverged" | "oracle-failed";
   replay?: string;
   /** fix-legacy: the change request that authorises the new behaviour. */
   changeRequest?: string;
@@ -281,17 +287,14 @@ export function writeAssessArtifacts(root: string, summaries: EvaSummary[], map:
   if (candidates.length) {
     // Differential candidates live in this same queue (review.ts): EVA
     // results replace EVA candidates, never the diff-owned ones (their
-    // triage decisions and change-request links would be lost).
-    const p = join(dir, "candidates.json");
-    let kept: Candidate[] = [];
-    if (existsSync(p)) {
-      try {
-        kept = (JSON.parse(readFileSync(p, "utf-8")) as Candidate[]).filter((c) => c.origin === "diff");
-      } catch {
-        kept = [];
-      }
-    }
-    writeFileSync(p, JSON.stringify([...candidates, ...kept], null, 2) + "\n");
+    // triage decisions and change-request links would be lost). The
+    // read-merge-write is transactional (review.ts updateCandidates):
+    // a corrupt queue throws and is left intact, and a concurrent triage
+    // decision cannot be lost between our read and write.
+    updateCandidates(root, (existing) => {
+      const kept = existing.filter((c) => c.origin === "diff");
+      existing.splice(0, existing.length, ...candidates, ...kept);
+    });
   }
 }
 

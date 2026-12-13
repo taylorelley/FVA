@@ -188,10 +188,20 @@ function preprocess(file: string, src: string): string {
   // it would silently omit declarations C can see. Nested conditionals
   // inside the skipped region stay skipped wholesale.
   const stack: { kind: "guard" | "cplusplus"; wrapper: boolean }[] = [];
+  // Only a VERIFIED outer include guard may be treated as active: it must be
+  // the first conditional in the file, before any declaration or #define
+  // (comments, #include and #pragma once may precede it), and its macro must
+  // not already be defined. An `#ifndef X`/`#define X` pair appearing later
+  // (or for an already-defined X) is a feature test in C, not a guard:
+  // treating its body as unconditional would export declarations C excludes.
+  let seenContent = false;
+  let seenConditional = false;
+  const definedMacros = new Set<string>();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     const skipping = stack.some((s) => s.kind === "cplusplus");
     if (!line.startsWith("#")) {
+      if (line && !skipping) seenContent = true;
       if (!skipping) out.push(lines[i]);
       continue;
     }
@@ -201,8 +211,10 @@ function preprocess(file: string, src: string): string {
       if (!stack.length) fail(file, line, "#endif without a matching conditional");
       stack.pop();
     } else if (word === "ifdef" && /^ifdef\s+__cplusplus$/.test(d)) {
+      seenConditional = true;
       stack.push({ kind: "cplusplus", wrapper: !skipping });
     } else if (/^if\s+defined\s*\(\s*__cplusplus\s*\)$/.test(d)) {
+      seenConditional = true;
       stack.push({ kind: "cplusplus", wrapper: !skipping });
     } else if (skipping) {
       // Inside a C++-only block everything is skipped, nested conditionals included.
@@ -214,23 +226,38 @@ function preprocess(file: string, src: string): string {
             "restructure the header so C declarations are unconditional",
         );
       }
-      if (word === "if" || word === "ifdef" || word === "ifndef") stack.push({ kind: "cplusplus", wrapper: false });
+      if (word === "if" || word === "ifdef" || word === "ifndef") {
+        seenConditional = true;
+        stack.push({ kind: "cplusplus", wrapper: false });
+      }
     } else if (word === "ifndef") {
       const name = d.match(/^ifndef\s+([A-Za-z_]\w*)\s*$/)?.[1];
       const next = (lines[i + 1] ?? "").trim();
       const defined = next.match(/^#\s*define\s+([A-Za-z_]\w*)\s*$/)?.[1];
-      if (!name || defined !== name) {
-        fail(file, line, "only include guards (#ifndef X followed by #define X) are supported; conditional compilation is not evaluated");
+      if (!name || defined !== name || seenContent || seenConditional || definedMacros.has(name)) {
+        fail(
+          file,
+          line,
+          "only include guards (#ifndef X followed by #define X) are supported; this #ifndef is not a verified outer " +
+            "include guard (it must be the first conditional, before any declaration or #define, with X not already defined); conditional compilation is not evaluated",
+        );
       }
       stack.push({ kind: "guard", wrapper: false });
+      seenConditional = true;
+      seenContent = true;
+      definedMacros.add(name);
       i++;
     } else if (word === "include" || (word === "pragma" && /^pragma\s+once$/.test(d))) {
-      // Includes are not followed: types must be in the subset by name.
+      // Includes are not followed: types must be in the subset by name. These
+      // may precede the outer guard without disqualifying it.
     } else if (word === "define") {
       if (/^define\s+[A-Za-z_]\w*\(/.test(d)) {
         fail(file, line, "function-like macros are outside the subset (the shim exports functions only)");
       }
       // Object-like macros are constants; the shim does not export them.
+      const macro = d.match(/^define\s+([A-Za-z_]\w*)/)?.[1];
+      if (macro) definedMacros.add(macro);
+      seenContent = true;
     } else {
       fail(file, line, "preprocessor directive outside the subset (conditional compilation is not evaluated)");
     }
@@ -475,7 +502,12 @@ export function classify(h: ParsedHeader, opts: ShimOptions = {}): ShimFunction[
       if (r.isConst) fail(h.file, f.decl, "a constructor must return a non-const handle");
       if (outs.length) fail(h.file, f.decl, "a constructor with out-parameters is outside the subset");
       kind = "constructor";
-    } else if (r.base.kind === "int" && r.base.info.rust === "c_int" && !value.has(f.name)) {
+    } else if (r.base.kind === "int" && r.pointers > 0) {
+      // An integer *return* is a pointer the C caller expects to dereference;
+      // it is neither a scalar status/value nor an opaque handle. (Checking
+      // the normalized base alone would misclassify `signed int *f(...)`.)
+      fail(h.file, f.decl, "an integer pointer return is outside the subset: return a scalar, void, or an opaque handle");
+    } else if (r.base.kind === "int" && r.pointers === 0 && r.base.info.rust === "c_int" && !value.has(f.name)) {
       kind = "status";
     } else {
       if (hasPointer) {
@@ -971,13 +1003,19 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
       const spelled = (f.ret.base as { spelled: string }).spelled;
       const allocId = `${module}.${f.name}.alloc`;
       const writeId = `${module}.${f.name}.handle`;
-      L.push("        Ok(fva_v) => {", `            // fva-unsafe: ${allocId}`);
+      L.push("        Ok(fva_v) => {");
+      L.push(`            let fva_layout = core::alloc::Layout::new::<safe::${safeTy}>();`);
+      L.push("            let fva_p = if fva_layout.size() == 0 {", "                core::ptr::NonNull::<u8>::dangling().as_ptr()", "            } else {");
+      L.push(`                // fva-unsafe: ${allocId}`);
       const allocLine = L.length;
       L.push(
-        `            // SAFETY: Layout::new::<safe::${safeTy}>() describes the value;`,
-        "            // alloc returns suitably aligned memory for it or null. On null",
-        "            // the value is dropped (released) and NULL returned below.",
-        `            let fva_p = unsafe { std::alloc::alloc(core::alloc::Layout::new::<safe::${safeTy}>()) };`,
+        "                // SAFETY: this branch has a nonzero layout (alloc requires",
+        "                // one; the zero-sized branch above uses a dangling pointer,",
+        "                // valid for writing a ZST and for the destructor's Box).",
+        "                // alloc returns suitably aligned memory or null; on null",
+        "                // the value is dropped (released) and NULL returned below.",
+        "                unsafe { std::alloc::alloc(fva_layout) }",
+        "            };",
         "            if fva_p.is_null() {",
         "                drop(fva_v);",
         "                core::ptr::null_mut()",
@@ -986,8 +1024,9 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
       );
       const writeLine = L.length;
       L.push(
-        `                // SAFETY: fva_p is the non-null allocation above, sized and`,
-        `                // aligned for safe::${safeTy}; writing moves the value into it.`,
+        `                // SAFETY: fva_p is the non-null allocation above (or the`,
+        `                // dangling pointer for a zero-sized value), sized and aligned`,
+        `                // for safe::${safeTy}; writing moves the value into it.`,
         `                unsafe { core::ptr::write(fva_p.cast::<safe::${safeTy}>(), fva_v) };`,
         `                fva_p.cast::<${spelled}>()`,
         "            }",
@@ -1001,7 +1040,7 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
         fn: f.name,
         line: allocLine,
         operation: "`alloc` (fallible handle allocation)",
-        justification: "Allocation failure drops the prepared value and returns NULL; the write below runs only on a non-null allocation.",
+        justification: "Zero-sized values take the dangling-pointer branch and never reach alloc; otherwise allocation failure drops the prepared value and returns NULL, and the write below runs only on a non-null allocation.",
         assumed: "the global allocator honours `Layout` (the same contract `Box` relies on)",
         harnesses: ctorHarnesses,
       });

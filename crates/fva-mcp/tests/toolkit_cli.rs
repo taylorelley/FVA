@@ -88,6 +88,59 @@ fn prove_maps_properties_to_schema_results() {
 }
 
 #[test]
+fn caller_supplied_format_is_deduplicated_through_the_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv");
+    // Caller passes `--format yaml`; adapter must emit exactly one
+    // `--format json` (the pinned toolkit rejects duplicate scalars).
+    let (code, _out, err) = run(
+        &[
+            "toolkit",
+            "prove",
+            "--config",
+            dir.path().to_str().unwrap(),
+            "--json",
+            "--",
+            "src/a.c",
+            "--format",
+            "yaml",
+        ],
+        &log,
+    );
+    assert_eq!(code, 0, "{err}");
+    let argv = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = argv.lines().collect();
+    assert_eq!(
+        lines.iter().filter(|l| **l == "--format").count(),
+        1,
+        "{argv}"
+    );
+    assert!(!lines.contains(&"yaml"), "{argv}");
+    // And the `--format=<v>` form on another operation.
+    let (code, _out, err) = run(
+        &[
+            "toolkit",
+            "scan",
+            "--config",
+            dir.path().to_str().unwrap(),
+            "--json",
+            "--",
+            "--format=text",
+        ],
+        &log,
+    );
+    assert_eq!(code, 0, "{err}");
+    let argv = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = argv.lines().collect();
+    assert_eq!(
+        lines.iter().filter(|l| **l == "--format").count(),
+        1,
+        "{argv}"
+    );
+    assert!(!lines.iter().any(|l| l.starts_with("--format=")), "{argv}");
+}
+
+#[test]
 fn unknown_operations_and_usage_errors_fail_loudly() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("argv");

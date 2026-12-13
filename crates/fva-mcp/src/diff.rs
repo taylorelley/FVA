@@ -229,12 +229,7 @@ impl Rule {
                 out.into_bytes()
             }
             Rule::FloatDigits { digits, .. } => {
-                let re = regex::Regex::new(r"-?\d+\.\d+(?:[eE][-+]?\d+)?").expect("static regex");
-                re.replace_all(&text()?, |c: &regex::Captures| {
-                    round_decimal_token(&c[0], *digits)
-                })
-                .into_owned()
-                .into_bytes()
+                apply_float_digits(&text()?, *digits, MAX_NORMALISED_OUTPUT_BYTES)?.into_bytes()
             }
             Rule::TrimTrailingWhitespace { .. } => {
                 let t = text()?;
@@ -263,6 +258,96 @@ impl Rule {
     }
 }
 
+/// Cumulative budget for float-digits normalisation output, per stream.
+/// Collection already bounds raw output; this stops a declared rule
+/// (e.g. digits: 10000 over many small tokens) from expanding a stream
+/// far past that bound before comparison.
+pub const MAX_NORMALISED_OUTPUT_BYTES: usize = MAX_OUTPUT_BYTES_PER_STREAM;
+
+/// Upper bound on the length of `round_decimal_token(token, digits)`
+/// without computing it, so the cumulative budget can be checked
+/// *before* allocating the rounded token. Tokens the rounder returns
+/// unchanged (absurd exponent/digit counts, non-ASCII) bound at their
+/// own length.
+fn estimated_rounded_token_len(token: &str, digits: usize) -> usize {
+    const MAX_SHIFT: i64 = 10_000;
+    if !token.is_ascii() || digits > MAX_SHIFT as usize {
+        return token.len();
+    }
+    let (sign_len, body) = match token.strip_prefix('-') {
+        Some(rest) => (1usize, rest),
+        None => (0usize, token),
+    };
+    let (mantissa, exp) = match body.find(['e', 'E']) {
+        Some(i) => match body[i + 1..].parse::<i64>() {
+            Ok(exp) => (&body[..i], exp),
+            Err(_) => return token.len(),
+        },
+        None => (body, 0),
+    };
+    if !(-MAX_SHIFT..=MAX_SHIFT).contains(&exp) {
+        return token.len();
+    }
+    let Some((int_part, _frac_part)) = mantissa.split_once('.') else {
+        return token.len();
+    };
+    // Integer part: declared digits shifted by a positive exponent,
+    // plus one for a rounding carry.
+    let int_len = int_part
+        .len()
+        .saturating_add(exp.max(0) as usize)
+        .saturating_add(1)
+        .max(1);
+    let frac_len = if digits == 0 { 0 } else { digits + 1 };
+    sign_len.saturating_add(int_len).saturating_add(frac_len)
+}
+
+/// Apply float-digits rounding to a whole text stream under a cumulative
+/// output byte budget. Each gap/token append is checked (tokens via a
+/// pre-allocation size estimate) so the normalised output never exceeds
+/// `budget` bytes; exceeding it is an error, not a truncated compare.
+fn apply_float_digits(text: &str, digits: usize, budget: usize) -> Result<String, String> {
+    // ASCII digits only: \d also matches non-ASCII digits (e.g.
+    // Arabic-Indic), whose multi-byte UTF-8 must not reach the
+    // byte-based rounder.
+    let re = regex::Regex::new(r"-?[0-9]+\.[0-9]+(?:[eE][-+]?[0-9]+)?").expect("static regex");
+    let exceeds = |total: usize, extra: usize| total.checked_add(extra).is_none_or(|t| t > budget);
+    let mut out = String::new();
+    let mut total = 0usize;
+    let mut last = 0usize;
+    for m in re.find_iter(text) {
+        let gap = &text[last..m.start()];
+        let estimate = estimated_rounded_token_len(m.as_str(), digits);
+        if exceeds(total, gap.len().saturating_add(estimate)) {
+            return Err(format!(
+                "float-digits normalisation would exceed output budget ({budget} bytes); \
+                 normalised output collection failed"
+            ));
+        }
+        out.push_str(gap);
+        total += gap.len();
+        let rounded = round_decimal_token(m.as_str(), digits);
+        if exceeds(total, rounded.len()) {
+            return Err(format!(
+                "float-digits normalisation would exceed output budget ({budget} bytes); \
+                 normalised output collection failed"
+            ));
+        }
+        out.push_str(&rounded);
+        total += rounded.len();
+        last = m.end();
+    }
+    let tail = &text[last..];
+    if exceeds(total, tail.len()) {
+        return Err(format!(
+            "float-digits normalisation would exceed output budget ({budget} bytes); \
+             normalised output collection failed"
+        ));
+    }
+    out.push_str(tail);
+    Ok(out)
+}
+
 /// Round one decimal token to `digits` fractional places using decimal
 /// string arithmetic, so significant digits beyond f64 precision stay
 /// distinct (e.g. 9007199254740993.0 at digits 0). Half-even rounding at
@@ -270,6 +355,11 @@ impl Rule {
 /// returned unchanged rather than collapsed or expanded without bound.
 fn round_decimal_token(token: &str, digits: usize) -> String {
     const MAX_SHIFT: i64 = 10_000;
+    // Byte arithmetic below assumes ASCII digits; leave anything else
+    // (e.g. non-ASCII digit classes) unchanged.
+    if !token.is_ascii() {
+        return token.to_string();
+    }
     let (sign, body) = match token.strip_prefix('-') {
         Some(rest) => ("-", rest),
         None => ("", token),
@@ -287,7 +377,8 @@ fn round_decimal_token(token: &str, digits: usize) -> String {
         Some((a, b)) => (a, b),
         None => return token.to_string(),
     };
-    if digits > MAX_SHIFT as usize || exp.abs() > MAX_SHIFT {
+    // Range check, not exp.abs(): i64::MIN.abs() would overflow-panic.
+    if digits > MAX_SHIFT as usize || !(-MAX_SHIFT..=MAX_SHIFT).contains(&exp) {
         return token.to_string();
     }
     let frac_len = frac_part.len() as i64;
@@ -590,46 +681,119 @@ const READER_GRACE_AFTER_EXIT: Duration = Duration::from_secs(2);
 /// spawned as a group leader), so descendants inheriting the pipes do
 /// not keep the readers blocked. Falls back to killing the direct
 /// child elsewhere or if the group is already gone.
+/// Deadline for one external kill program; a stalled kill must not
+/// stall the caller's cleanup grace timers.
+const KILL_PROGRAM_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Run one kill program (`kill -KILL -<pgid>`) under a deadline: poll
+/// `try_wait`, and on expiry kill the kill-process itself and reap it
+/// within a second short deadline before giving up on it. Returns true
+/// only when the program ran and succeeded.
+#[cfg(unix)]
+fn run_kill_program_bounded(prog: &str, pgid: &str, timeout: Duration) -> bool {
+    let mut killer = match Command::new(prog)
+        .args(["-KILL", pgid])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(k) => k,
+        Err(_) => return false,
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match killer.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = killer.kill();
+                // Reap the killed kill-process, itself bounded.
+                let reap_deadline = Instant::now() + timeout;
+                loop {
+                    match killer.try_wait() {
+                        Ok(Some(_)) | Err(_) => return false,
+                        Ok(None) if Instant::now() >= reap_deadline => return false,
+                        Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                    }
+                }
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => return false,
+        }
+    }
+}
+
 fn kill_target_tree(child: &mut Child) {
+    #[cfg(unix)]
+    if kill_target_tree_bounded(child, &["/bin/kill", "kill"], KILL_PROGRAM_TIMEOUT) {
+        return;
+    }
+    let _ = child.kill();
+}
+
+/// Bounded group kill over an explicit program list (production:
+/// `/bin/kill` first, then PATH `kill` — absolute path first because a
+/// bare `kill` resolves through PATH, which a configured target's
+/// environment could hijack), with the direct-child fallback. Returns
+/// true only when a kill program succeeded.
+fn kill_target_tree_bounded(child: &mut Child, programs: &[&str], timeout: Duration) -> bool {
     #[cfg(unix)]
     {
         let pgid = format!("-{}", child.id());
-        let try_kill_group = |prog: &str| {
-            Command::new(prog)
-                .args(["-KILL", &pgid])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-        };
-        // Absolute path first: a bare `kill` resolves through PATH,
-        // which a configured target's environment could hijack.
-        if try_kill_group("/bin/kill") || try_kill_group("kill") {
-            return;
+        for prog in programs {
+            if run_kill_program_bounded(prog, &pgid, timeout) {
+                return true;
+            }
         }
     }
+    #[cfg(not(unix))]
+    let _ = (programs, timeout);
     let _ = child.kill();
+    false
+}
+
+/// How a bounded reader finished. EOF is the only outcome whose bytes
+/// may be compared as complete; overflow and read errors (including a
+/// disconnected reader) are collection failures.
+#[derive(Debug)]
+enum ReaderOutcomeKind {
+    Eof,
+    Overflow,
+    ReadError(String),
+}
+
+#[derive(Debug)]
+struct ReaderMessage {
+    bytes: Vec<u8>,
+    kind: ReaderOutcomeKind,
 }
 
 /// Spawn a bounded reader: stores at most `limit` bytes, flags overflow
 /// (shared, so the wait loop can stop the target promptly) and then
 /// drains-and-discards so the target does not block on a full pipe
-/// before the kill lands. Sends `(bytes, overflowed)` on the channel.
+/// before the kill lands. Sends a `ReaderMessage` distinguishing EOF,
+/// overflow and read error on the channel.
 fn spawn_bounded_reader<R: Read + Send + 'static>(
     mut pipe: R,
     limit: usize,
     overflow: Arc<AtomicBool>,
-) -> mpsc::Receiver<(Vec<u8>, bool)> {
+) -> mpsc::Receiver<ReaderMessage> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
         let mut chunk = [0u8; 8192];
         let mut over = false;
+        let mut kind = ReaderOutcomeKind::Eof;
         loop {
             match pipe.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    if !over {
+                        kind = ReaderOutcomeKind::ReadError(format!("pipe read error: {e}"));
+                    }
+                    break;
+                }
                 Ok(n) => {
                     if over {
                         continue;
@@ -637,6 +801,7 @@ fn spawn_bounded_reader<R: Read + Send + 'static>(
                     if buf.len() + n > limit {
                         over = true;
                         overflow.store(true, Ordering::SeqCst);
+                        kind = ReaderOutcomeKind::Overflow;
                         let keep = limit.saturating_sub(buf.len());
                         buf.extend_from_slice(&chunk[..keep]);
                     } else {
@@ -645,14 +810,14 @@ fn spawn_bounded_reader<R: Read + Send + 'static>(
                 }
             }
         }
-        let _ = tx.send((buf, over));
+        let _ = tx.send(ReaderMessage { bytes: buf, kind });
     });
     rx
 }
 
 fn collect_reader(
-    rx: &mpsc::Receiver<(Vec<u8>, bool)>,
-    slot: &mut Option<(Vec<u8>, bool)>,
+    rx: &mpsc::Receiver<ReaderMessage>,
+    slot: &mut Option<ReaderMessage>,
     deadline: Instant,
 ) {
     if slot.is_some() {
@@ -661,7 +826,14 @@ fn collect_reader(
     let remaining = deadline.saturating_duration_since(Instant::now());
     match rx.recv_timeout(remaining.min(Duration::from_millis(20))) {
         Ok(v) => *slot = Some(v),
-        Err(mpsc::RecvTimeoutError::Disconnected) => *slot = Some((Vec::new(), false)),
+        // A reader that died without reporting is a collection error,
+        // never an empty-but-complete stream.
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            *slot = Some(ReaderMessage {
+                bytes: Vec::new(),
+                kind: ReaderOutcomeKind::ReadError("reader disconnected".into()),
+            })
+        }
         Err(mpsc::RecvTimeoutError::Timeout) => {}
     }
 }
@@ -710,7 +882,10 @@ fn run_target_bounded(
         Some(p) => spawn_bounded_reader(p, max_output, overflow.clone()),
         None => {
             let (tx, rx) = mpsc::channel();
-            let _ = tx.send((Vec::new(), false));
+            let _ = tx.send(ReaderMessage {
+                bytes: Vec::new(),
+                kind: ReaderOutcomeKind::Eof,
+            });
             rx
         }
     };
@@ -718,7 +893,10 @@ fn run_target_bounded(
         Some(p) => spawn_bounded_reader(p, max_output, overflow.clone()),
         None => {
             let (tx, rx) = mpsc::channel();
-            let _ = tx.send((Vec::new(), false));
+            let _ = tx.send(ReaderMessage {
+                bytes: Vec::new(),
+                kind: ReaderOutcomeKind::Eof,
+            });
             rx
         }
     };
@@ -762,8 +940,8 @@ fn run_target_bounded(
     // and wait a further grace; a descendant that escaped the group
     // then costs at most one more grace before we return a collection
     // failure (or the timeout/budget failure already determined).
-    let mut out_slot: Option<(Vec<u8>, bool)> = None;
-    let mut err_slot: Option<(Vec<u8>, bool)> = None;
+    let mut out_slot: Option<ReaderMessage> = None;
+    let mut err_slot: Option<ReaderMessage> = None;
     let mut deadline = Instant::now()
         + if kill_started.is_some() {
             READER_GRACE
@@ -800,14 +978,28 @@ fn run_target_bounded(
             )
         }));
     }
-    let (stdout, out_over) = out_slot.expect("checked");
-    let (stderr, err_over) = err_slot.expect("checked");
-    if out_over || err_over {
+    let out_msg = out_slot.expect("checked");
+    let err_msg = err_slot.expect("checked");
+    // A read error (or a reader that vanished) means the collected
+    // prefix may be incomplete: fail collection, never compare it.
+    for (channel, msg) in [("stdout", &out_msg), ("stderr", &err_msg)] {
+        if let ReaderOutcomeKind::ReadError(why) = &msg.kind {
+            return Run::Failed(format!(
+                "{} output collection failed: {channel} {why}",
+                t.name
+            ));
+        }
+    }
+    if matches!(out_msg.kind, ReaderOutcomeKind::Overflow)
+        || matches!(err_msg.kind, ReaderOutcomeKind::Overflow)
+    {
         return Run::Failed(format!(
             "{} exceeded output budget ({} bytes per stream); output collection failed",
             t.name, max_output
         ));
     }
+    let ReaderMessage { bytes: stdout, .. } = out_msg;
+    let ReaderMessage { bytes: stderr, .. } = err_msg;
     if let Some(why) = failure {
         return Run::Failed(why);
     }
@@ -1359,6 +1551,121 @@ mod tests {
         assert_eq!(r2.apply(b"1.2345e2 x=3.14159").unwrap(), b"123.45 x=3.14");
         // Half-even at the dropped digit, matching printf-style rounding.
         assert_eq!(r0.apply(b"2.5 3.5 -2.5 9.99").unwrap(), b"2 4 -2 10");
+    }
+
+    #[test]
+    fn float_digits_leaves_non_ascii_digits_and_extreme_exponents_unchanged() {
+        let r1 = rule(r#"{"kind":"float-digits","digits":1,"reason":"r"}"#);
+        // Arabic-Indic digit: not an ASCII decimal token; must not panic.
+        assert_eq!(r1.apply("1.٢".as_bytes()).unwrap(), "1.٢".as_bytes());
+        assert_eq!(r1.apply(b"1.5 2.5").unwrap(), b"1.5 2.5");
+        let r0 = rule(r#"{"kind":"float-digits","digits":0,"reason":"r"}"#);
+        // i64::MIN exponent: exp.abs() would overflow-panic in debug.
+        assert_eq!(
+            r0.apply(b"1.0e-9223372036854775808 x").unwrap(),
+            b"1.0e-9223372036854775808 x"
+        );
+        assert_eq!(r0.apply(b"2.5 3.5").unwrap(), b"2 4");
+    }
+
+    #[test]
+    fn float_digits_enforces_cumulative_output_budget() {
+        // Repeated 1.0 tokens at digits 10000 would expand ~3000x; a
+        // small internal budget must error before allocating that.
+        let input = "1.0 ".repeat(100);
+        let err = apply_float_digits(&input, 10_000, 1024).unwrap_err();
+        assert!(err.contains("output budget"), "{err}");
+        // Under budget the same rule still works.
+        assert_eq!(apply_float_digits("1.0 2.5", 2, 1024).unwrap(), "1.00 2.50");
+        // Public path: default budget rejects the expansion too.
+        let r = rule(r#"{"kind":"float-digits","digits":10000,"reason":"r"}"#).apply(b"1.0");
+        assert_eq!(r.unwrap().len(), 10_002);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stalled_kill_program_is_bounded_and_falls_back_to_child_kill() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let fake_kill = dir.path().join("fake-kill");
+        std::fs::write(&fake_kill, "#!/bin/sh\nsleep 10\n").unwrap();
+        std::fs::set_permissions(&fake_kill, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = Command::new("sleep")
+            .arg("10")
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        let killed_group = kill_target_tree_bounded(
+            &mut child,
+            &[fake_kill.to_str().unwrap()],
+            Duration::from_millis(150),
+        );
+        assert!(!killed_group);
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "kill helper must be bounded: {:?}",
+            start.elapsed()
+        );
+        // Direct-child fallback must have stopped the target.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match child.try_wait().unwrap() {
+                Some(_) => break,
+                None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                None => panic!("target child was not killed by the fallback"),
+            }
+        }
+    }
+
+    #[test]
+    fn reader_read_error_and_disconnect_are_collection_failures_not_eof() {
+        struct PrefixThenError<'a> {
+            data: &'a [u8],
+            sent: bool,
+        }
+        impl Read for PrefixThenError<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.sent {
+                    return Err(std::io::Error::other("boom"));
+                }
+                self.sent = true;
+                buf[..self.data.len()].copy_from_slice(self.data);
+                Ok(self.data.len())
+            }
+        }
+        let rx = spawn_bounded_reader(
+            PrefixThenError {
+                data: b"partial",
+                sent: false,
+            },
+            1024,
+            Arc::new(AtomicBool::new(false)),
+        );
+        let msg = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("reader must report its outcome");
+        assert!(
+            matches!(msg.kind, ReaderOutcomeKind::ReadError(_)),
+            "{msg:?}"
+        );
+        assert_eq!(msg.bytes, b"partial");
+
+        // Disconnected channel at the receive site: collection error,
+        // not an empty (complete) stream.
+        let (tx, rx) = mpsc::channel::<ReaderMessage>();
+        drop(tx);
+        let mut slot: Option<ReaderMessage> = None;
+        collect_reader(&rx, &mut slot, Instant::now() + Duration::from_secs(1));
+        let slot = slot.expect("disconnect must fill the slot");
+        assert!(
+            matches!(slot.kind, ReaderOutcomeKind::ReadError(_)),
+            "{slot:?}"
+        );
+        assert!(slot.bytes.is_empty());
     }
 
     #[test]
