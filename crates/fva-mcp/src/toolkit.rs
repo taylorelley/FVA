@@ -73,7 +73,10 @@ impl Toolkit {
         };
         v.extend(args.iter().cloned());
         if op == "prove" || op == "rust-import" {
-            if !args.iter().any(|a| a == "--path") {
+            if !args
+                .iter()
+                .any(|a| a == "--path" || a.starts_with("--path="))
+            {
                 v.push("--path".into());
                 v.push(p);
             }
@@ -129,9 +132,25 @@ pub fn citation(run: &Value) -> String {
 /// Map a toolkit proof run's properties to FVA results.
 pub fn map_properties(run: &Value) -> Vec<FvaProverResult> {
     let toolkit_version = run["toolkit"]["version"].as_str().unwrap_or("unrecorded");
-    let engine = run["inputs"]["engine"]
+    // Engine identity comes from the toolkit's own metadata when the
+    // record carries it. Never from `inputs`: that map holds input-file
+    // SHA-256 digests, so `inputs["engine"]` is a digest, not a name.
+    let engine = run["engine"]
         .as_str()
+        .filter(|s| !s.is_empty())
         .map(String::from)
+        .or_else(|| {
+            run["toolkit"]["engine"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        })
+        .or_else(|| {
+            run["executions"][0]["engine"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        })
         .or_else(|| {
             run["executions"][0]["executable"]
                 .as_str()
@@ -271,7 +290,10 @@ mod tests {
             "status": "FINDINGS",
             "complete": true,
             "toolkit": {"version": "0.4.0", "executable_sha256": "aa"},
-            "inputs": {"engine": "esbmc"},
+            // `inputs` maps filenames to SHA-256 digests in the real
+            // toolkit record: a file literally named `engine` must never
+            // be read as the engine name.
+            "inputs": {"engine": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
             "executions": [{"executable": "/opt/esbmc/bin/esbmc", "executable_sha256": "0123456789abcdef"}],
             "findings": [],
             "properties": [
@@ -301,6 +323,38 @@ mod tests {
         for r in rs {
             fva_schema::validate(&serde_json::to_value(&r).unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    fn engine_metadata_wins_over_the_executable_fallback() {
+        let mut run = proof_run();
+        run["toolkit"]["engine"] = json!("frama-c");
+        let rs = map_properties(&run);
+        assert_eq!(rs[0].prover.name, "safety-analysis-toolkit/frama-c");
+    }
+
+    #[test]
+    fn path_equals_form_suppresses_the_default() {
+        let p = Path::new("/w");
+        let prove = Toolkit::argv("prove", p, &["--path=/other".into()]).unwrap();
+        assert_eq!(prove, ["prove", "--path=/other", "--format", "json"]);
+        let ri = Toolkit::argv(
+            "rust-import",
+            p,
+            &["bundle.json".into(), "--path=/other".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            ri,
+            [
+                "rust",
+                "import",
+                "bundle.json",
+                "--path=/other",
+                "--format",
+                "json"
+            ]
+        );
     }
 
     #[test]

@@ -87,7 +87,10 @@ describe("workbench server", () => {
 
 describe("assurance data (issues #8, #9)", () => {
   it("serves the GSN SVG from its fixed path and includes matrices and supply chain in the data", async () => {
-    expect((await fetch(`${base}/api/gsn.svg`)).status).toBe(404);
+    const missing = await fetch(`${base}/api/gsn.svg`);
+    expect(missing.status).toBe(404);
+    // Recovery text must include the required --bundle argument.
+    expect(await missing.text()).toContain("fva assurance gsn --bundle <evidence-bundle-dir>");
     mkdirSync(join(root, ".fva", "assurance"), { recursive: true });
     writeFileSync(join(root, ".fva", "assurance", "gsn.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
     writeFileSync(join(root, ".fva", "assurance", "gsn.json"), JSON.stringify({ nodes: [{ id: "G0", type: "goal", text: "t" }], links: [] }));

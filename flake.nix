@@ -231,7 +231,7 @@
               echo "rustc/cargo on PATH come from rust-bin (workspace ${env.RUST_WORKSPACE_VERSION})."
               echo "toolkit/coverage tools (pins: esbmc ${env.ESBMC_VERSION}, llvm ${env.LLVM_VERSION}, cargo-llvm-cov ${env.CARGO_LLVM_COV_VERSION}, cargo-mutants ${env.CARGO_MUTANTS_VERSION}):"
               printf '%b\n' "${pinReport}"
-              ${pkgs.lib.optionalString (missingTools != [ ]) ''echo "NOT in this nixpkgs (install via scripts/install-tools.sh): ${builtins.concatStringsSep ", " missingTools}"''}
+              ${pkgs.lib.optionalString (missingTools != [ ]) ''echo "NOT in pinned nixpkgs nixos-25.11 (scripts/install-tools.sh does not install these; install manually or from a newer nixpkgs — nixpkgs attributes: esbmc, llvmPackages_19.llvm, llvmPackages_19.clang-tools, cargo-llvm-cov, cargo-mutants): ${builtins.concatStringsSep ", " missingTools}"''}
             '';
           };
         in

@@ -49,7 +49,7 @@ pub fn tok_new(text: &[u8]) -> Result<Tok, Errno> {
 }
 
 /// `int tok_next(tok_t *t, char *buf, size_t cap, size_t *out_len);`
-pub fn tok_next(t: &mut Tok, buf: &mut [u8]) -> Result<usize, Errno> {
+pub fn tok_next(t: &mut Tok, buf: &mut [core::mem::MaybeUninit<u8>]) -> Result<usize, Errno> {
     let (start, n) = next_span(&t.text, t.pos);
     if n == 0 {
         t.pos = start;
@@ -58,7 +58,10 @@ pub fn tok_next(t: &mut Tok, buf: &mut [u8]) -> Result<usize, Errno> {
     if n > buf.len() {
         return Err(Errno::Range);
     }
-    buf[..n].copy_from_slice(&t.text[start..start + n]);
+    // The C buffer may be uninitialised: write each byte, never read it.
+    for (dst, src) in buf[..n].iter_mut().zip(&t.text[start..start + n]) {
+        dst.write(*src);
+    }
     t.pos = start + n;
     Ok(n)
 }

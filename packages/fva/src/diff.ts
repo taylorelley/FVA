@@ -36,12 +36,17 @@ export interface DiffRun {
 
 /** Run the tool layer. Exit code 1 only means "not all equal". */
 export function runDiff(fvaMcp: string, diffDir: string): DiffRun {
+  // A diverged case embeds its input in the counterexample, so a record
+  // can exceed Node's default 1 MiB subprocess buffer (ENOBUFS, status
+  // null) even though it is complete valid JSON. Allow a generous limit.
+  const opts = { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 } as const;
   try {
-    return JSON.parse(execFileSync(fvaMcp, ["diff", "--config", diffDir, "--json"], { encoding: "utf-8" })) as DiffRun;
+    return JSON.parse(execFileSync(fvaMcp, ["diff", "--config", diffDir, "--json"], opts)) as DiffRun;
   } catch (e) {
-    const err = e as { status?: number; stdout?: string; stderr?: string };
-    if (err.status === 1 && err.stdout) return JSON.parse(err.stdout) as DiffRun;
-    throw new Error(`fva-mcp diff failed: ${err.stderr ?? String(e)}`);
+    const err = e as { status?: number; stdout?: string | Buffer; stderr?: string | Buffer };
+    const stdout = err.stdout ? String(err.stdout) : "";
+    if (err.status === 1 && stdout) return JSON.parse(stdout) as DiffRun;
+    throw new Error(`fva-mcp diff failed: ${err.stderr ? String(err.stderr) : String(e)}`);
   }
 }
 
@@ -53,11 +58,21 @@ export function queueDivergences(root: string, run: DiffRun): Candidate[] {
   const existing = readCandidates(root);
   const fresh: Candidate[] = [];
   let n = existing.length;
+  // Exact identity: structured case id plus the normaliser hash recorded
+  // as the first evidence token. A substring search would drop `bs`
+  // whenever `tabs` (same hash) is already queued.
+  const alreadyQueued = (caseId: string, hash: string) =>
+    [...existing, ...fresh].some((x) => {
+      if (x.origin !== "diff") return false;
+      const first = x.evidence.split(/\s+/)[0] ?? "";
+      const storedId = x.caseId ?? first.slice(0, first.lastIndexOf("@"));
+      return storedId === caseId && first === `${caseId}@${hash}`;
+    });
   for (const c of run.cases) {
     const outcome = c.result.differential.outcome;
     if (outcome === "equal") continue;
     const key = `${c.case_id}@${run.normalisers_sha256}`;
-    if (existing.some((x) => x.origin === "diff" && x.evidence.includes(key))) continue;
+    if (alreadyQueued(c.case_id, run.normalisers_sha256)) continue;
     n += 1;
     fresh.push({
       id: `DIV-${String(n).padStart(3, "0")}`,
@@ -101,6 +116,10 @@ export function triageDivergence(
         "Update the requirement and the case's expected behaviour through review; the corpus and normalisers stay unchanged until this request is approved.",
     });
     c.changeRequest = cr.id;
+  } else {
+    // The decision changed away from fix-legacy: drop the stale link
+    // (the historical change-request file itself stays).
+    delete c.changeRequest;
   }
   writeCandidates(root, all);
   return c;

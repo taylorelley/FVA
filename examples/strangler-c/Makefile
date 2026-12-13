@@ -10,6 +10,9 @@ CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11 -D_POSIX_C_SOURCE=200809L
 BUILD ?= build
 
 TOKENIZER_C_OBJS := $(BUILD)/c/tokenizer.o
+# Must precede the shim include: in Rust mode the fragment's phony archive
+# rule would otherwise become the default goal (see fva-shim.mk).
+.DEFAULT_GOAL := all
 include tokenizer-shim/fva-shim.mk
 
 OUT := $(BUILD)/$(IMPL_TOKENIZER)

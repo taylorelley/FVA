@@ -15,7 +15,10 @@ struct tok {
 
 static int is_word(unsigned char c)
 {
-    return isalnum(c) || c == '_';
+    /* ASCII only: isalnum's answer depends on the process locale, and the
+       Rust implementation classifies bytes as ASCII. In the default C
+       locale this is unchanged. */
+    return (c < 128 && isalnum(c)) || c == '_';
 }
 
 /* Finds the token at or after *pos: start in *start, length returned

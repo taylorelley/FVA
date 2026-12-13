@@ -30,11 +30,13 @@ Usage:
   fva-mcp diff-lock --config <diff-dir> --token <approval-token>
   fva-mcp toolkit <scan|trace|doctor|prove|coverage|rust-import> --config <project>
                   [-- <toolkit args>...] [--json]
-  fva-mcp issue-token --action <name> --target <target>
+  fva-mcp issue-token --action <name> --target <target> [--digest <sha256> | --digest-of <file>]
   fva-mcp --version | --help
 
 Writing actions (lock, repair, export, diff-lock) refuse without a valid approval
 token issued by the harness (HMAC, per action+target, 10-minute lifetime).
+diff-lock tokens must additionally be minted bound to the reviewed
+normalisers digest (--digest, or --digest-of the normalisers file).
 safety-analysis-toolkit's `safety` CLI via FVA_TOOLKIT_BIN or PATH.
 open-pdd is found via OPEN_PDD_BIN or PATH; the approval secret via
 FVA_SECRET_FILE or .fva/secret (FVA_APPROVAL_SECRET overrides).";
@@ -52,6 +54,7 @@ struct Args {
     diff: Option<PathBuf>,
     out: Option<PathBuf>,
     case: Option<String>,
+    digest: Option<String>,
     passthrough: Vec<String>,
 }
 
@@ -70,6 +73,7 @@ fn parse() -> Result<Args, String> {
         diff: None,
         out: None,
         case: None,
+        digest: None,
         passthrough: Vec::new(),
     };
     let value = |it: &mut dyn Iterator<Item = String>, flag: &str| {
@@ -99,6 +103,13 @@ fn parse() -> Result<Args, String> {
             "--diff" => a.diff = Some(PathBuf::from(value(&mut it, "--diff")?)),
             "--out" => a.out = Some(PathBuf::from(value(&mut it, "--out")?)),
             "--case" => a.case = Some(value(&mut it, "--case")?),
+            "--digest" => a.digest = Some(value(&mut it, "--digest")?),
+            "--digest-of" => {
+                let path = value(&mut it, "--digest-of")?;
+                let bytes = std::fs::read(&path)
+                    .map_err(|e| format!("cannot read {path} for --digest-of: {e}"))?;
+                a.digest = Some(core::sha256_hex(&bytes));
+            }
             // Everything after `--` goes to the toolkit unchanged.
             "--" if a.command == "toolkit" => {
                 a.passthrough.extend(it.by_ref());
@@ -292,7 +303,10 @@ fn run(core: &Core, a: &Args) -> Result<(), String> {
         "issue-token" => {
             let action = a.action.as_deref().ok_or("issue-token needs --action")?;
             let target = a.target.as_deref().ok_or("issue-token needs --target")?;
-            println!("{}", core.issue_token(action, target)?);
+            match &a.digest {
+                Some(digest) => println!("{}", core.issue_token_bound(action, target, digest)?),
+                None => println!("{}", core.issue_token(action, target)?),
+            }
             Ok(())
         }
         c => Err(format!("unknown command {c}")),
@@ -323,9 +337,13 @@ fn verdict_word(r: &fva_schema::FvaProverResult) -> &'static str {
 }
 
 fn print_text_diff(record: &serde_json::Value) {
+    print!("{}", render_text_diff(record));
+}
+
+fn render_text_diff(record: &serde_json::Value) -> String {
     let s = &record["summary"];
-    println!(
-        "fva diff {}: {} equal, {} diverged, {} oracle-failed (evidence label: tested)",
+    let mut out = format!(
+        "fva diff {}: {} equal, {} diverged, {} oracle-failed (evidence label: tested)\n",
         record["run_id"].as_str().unwrap_or("(single case)"),
         s["equal"],
         s["diverged"],
@@ -333,22 +351,40 @@ fn print_text_diff(record: &serde_json::Value) {
     );
     for c in record["cases"].as_array().into_iter().flatten() {
         let d = &c["result"]["differential"];
-        println!(
-            "  {:<14} {:<10} {}",
-            d["outcome"].as_str().unwrap_or("?"),
+        let outcome = d["outcome"].as_str().unwrap_or("?");
+        out += &format!(
+            "  {:<14} {:<10} {}\n",
+            outcome,
             c["case_id"].as_str().unwrap_or("?"),
             c["requirement"].as_str().unwrap_or("")
         );
+        // The oracle-failure reason from coverage.summary, independent of
+        // whether a counterexample trace exists.
+        if outcome == "oracle-failed" {
+            if let Some(summary) = c["result"]["coverage"]["summary"].as_str() {
+                if !summary.is_empty() {
+                    out += &format!("      {summary}\n");
+                }
+            }
+        }
         if let Some(trace) = c["result"]["counterexample"]["trace"].as_str() {
             for l in trace.lines() {
-                println!("      {l}");
+                out += &format!("      {l}\n");
             }
-            println!("      replay: {}", d["replay"].as_str().unwrap_or(""));
+        }
+        // The replay command for every non-equal outcome, trace or not.
+        if outcome != "equal" {
+            if let Some(replay) = d["replay"].as_str() {
+                if !replay.is_empty() {
+                    out += &format!("      replay: {replay}\n");
+                }
+            }
         }
     }
     if let Some(cite) = record["citation"].as_str() {
-        println!("cite as: {cite}");
+        out += &format!("cite as: {cite}\n");
     }
+    out
 }
 
 fn print_text_check(report: &serde_json::Value) {
@@ -373,5 +409,54 @@ fn print_text_check(report: &serde_json::Value) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn case(outcome: &str, summary: &str, trace: Option<&str>) -> serde_json::Value {
+        let mut result = serde_json::json!({
+            "coverage": {"summary": summary},
+            "differential": {
+                "outcome": outcome,
+                "replay": format!("fva-mcp diff --config diff --case {outcome}-case")
+            }
+        });
+        if let Some(t) = trace {
+            result["counterexample"] = serde_json::json!({"input": "x", "trace": t});
+        }
+        serde_json::json!({"case_id": format!("{outcome}-case"), "result": result})
+    }
+
+    #[test]
+    fn text_mode_shows_oracle_reason_and_replay_without_a_trace() {
+        let record = serde_json::json!({
+            "run_id": "DIFF-1",
+            "summary": {"equal": 1, "diverged": 1, "oracle_failed": 1},
+            "cases": [
+                case("oracle-failed", "oracle produced no reference for case X: legacy did not start: no such file", None),
+                case("diverged", "diverged: case Y", None),
+                case("equal", "equal: case Z", None),
+            ]
+        });
+        let text = render_text_diff(&record);
+        // Oracle-failed: the reason from coverage.summary is shown.
+        assert!(
+            text.contains("legacy did not start: no such file"),
+            "{text}"
+        );
+        // Replay command for every non-equal outcome, trace or not.
+        assert!(
+            text.contains("replay: fva-mcp diff --config diff --case oracle-failed-case"),
+            "{text}"
+        );
+        assert!(
+            text.contains("replay: fva-mcp diff --config diff --case diverged-case"),
+            "{text}"
+        );
+        // Equal cases carry no replay line.
+        assert!(!text.contains("--case equal-case"), "{text}");
     }
 }

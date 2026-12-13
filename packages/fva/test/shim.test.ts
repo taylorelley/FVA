@@ -11,7 +11,7 @@
  * runs them for real in CI (generic-example job).
  */
 import { describe, it, expect, beforeAll } from "vitest";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -199,8 +199,8 @@ describe("shim generator", () => {
       const idLineNo = i - above.indexOf(idLine as string);
       expect(trusted).toContain(`| \`${id}\` | \`src/lib.rs:${idLineNo}\` |`);
     });
-    expect(blocks).toBe(7);
-    expect(g.unsafeEntries).toHaveLength(7);
+    expect(blocks).toBe(9);
+    expect(g.unsafeEntries).toHaveLength(9);
     for (const e of g.unsafeEntries) expect(e.harnesses.length).toBeGreaterThan(0);
   });
 
@@ -257,7 +257,7 @@ describe("fva shim --check", () => {
   it("the committed example shim is in sync with its header", () => {
     const logs: string[] = [];
     expect(shimCommand([...args(SHIM_DIR), "--check"], (s) => logs.push(s))).toBe(0);
-    expect(logs.join("\n")).toMatch(/in sync with tokenizer\.h \(4 functions, 7 unsafe blocks, 11 Kani harnesses\)/);
+    expect(logs.join("\n")).toMatch(/in sync with tokenizer\.h \(4 functions, 9 unsafe blocks, 11 Kani harnesses\)/);
   });
 
   it("detects a header change, a hand edit and a missing file; a missing --free is an error", () => {
@@ -306,6 +306,121 @@ describe("fva shim --check", () => {
 
   it("needs --header, --module and --out", () => {
     expect(() => shimCommand(["shim", "--header", TOK_H])).toThrow(/needs --header/);
+  });
+});
+
+describe("review fixes (shim generator)", () => {
+  const gen = (src: string, opts = {}) => generateShim(parseHeader(src, "t.h"), "tmod", opts);
+
+  it("treats `signed int` as an int status return; --value still overrides", () => {
+    expect(classify(parseHeader("signed int read_count(size_t *out);"))[0].kind).toBe("status");
+    expect(classify(parseHeader("signed int f(int x);"), { value: ["f"] })[0].kind).toBe("value");
+  });
+
+  it("reports a malformed include guard through ShimError, not SyntaxError", () => {
+    expect(() => parseHeader("#ifndef [\nint f(void);\n#endif")).toThrow(ShimError);
+    expect(() => parseHeader("#ifndef [\nint f(void);\n#endif")).toThrow(/include guards/);
+  });
+
+  it("rejects #else/#elif at the skipped __cplusplus wrapper's own depth, but tolerates nested ones", () => {
+    expect(() =>
+      parseHeader("#ifdef __cplusplus\nextern \"C\" {\n#else\nint c_only(void);\n#endif\nint common(void);\n"),
+    ).toThrow(ShimError);
+    expect(() =>
+      parseHeader("#ifdef __cplusplus\nextern \"C\" {\n#else\nint c_only(void);\n#endif\nint common(void);\n"),
+    ).toThrow(/#else/);
+    const h = parseHeader(
+      "#ifdef __cplusplus\n#ifdef X\nextern \"C\" {\n#else\nint cpp_only(void);\n#endif\n}\n#endif\nint f(void);\n",
+    );
+    expect(h.functions.map((f) => f.name)).toEqual(["f"]);
+  });
+
+  it("rejects opaque tags whose PascalCase names collide, before anything is written", () => {
+    const h = parseHeader("struct io_state; struct io__state; struct io_state *a(void); struct io__state *b(void); int f(void);");
+    expect(() => generateShim(h, "tmod")).toThrow(ShimError);
+    expect(() => generateShim(h, "tmod")).toThrow(/IoState/);
+  });
+
+  it("skips a same-name typedef alias but keeps distinct aliases", () => {
+    const lib = gen("typedef struct widget widget; widget *open_widget(void); int f(void);").files["src/lib.rs"];
+    expect(lib).toContain("pub struct widget");
+    expect(lib).not.toContain("pub type widget = widget;");
+    expect(gen("typedef struct tok tok_t; tok_t *mk(void); int f(void);").files["src/lib.rs"]).toContain("pub type tok_t = tok;");
+  });
+
+  it("collects safe FFI imports from structured types, not parameter names", () => {
+    const s = gen("int f(int c_count);").safeStub;
+    expect(s).toContain("c_count: c_int");
+    expect(s).toMatch(/use core::ffi::c_int;/);
+    expect(s).not.toMatch(/use core::ffi::[^\n]*c_count/);
+  });
+
+  it("qualifies Kani harness calls with super:: so a like-named parameter cannot shadow the callee", () => {
+    const lib = gen("int measure(int measure, size_t *out);").files["src/lib.rs"];
+    expect(lib).toContain("super::measure(measure, out)");
+    expect(lib).not.toMatch(/unsafe \{ measure\(/);
+  });
+
+  it("narrows the Linux errno guard to ABIs matching the errno table", () => {
+    const lib = gen("int f(void);").files["src/lib.rs"];
+    expect(lib).toContain('target_arch = "x86_64"');
+    expect(lib).not.toContain('target_arch = "sparc64"');
+    expect(lib).toMatch(/compile_error!/);
+  });
+
+  it("exposes mutable buffers as MaybeUninit slices; const buffers stay initialized slices", () => {
+    const g = gen("int wr(char *buf, size_t n); int rd(const char *buf, size_t n);");
+    expect(g.safeStub).toContain("buf: &mut [core::mem::MaybeUninit<u8>]");
+    expect(g.safeStub).toContain("buf: &[u8]");
+    const lib = g.files["src/lib.rs"].replace(/\s+/g, " ");
+    expect(lib).toContain("from_raw_parts_mut(buf.cast::<core::mem::MaybeUninit<u8>>(), n)");
+  });
+
+  it("rejects equal handle pointers when at least one handle is mutable, before conversion", () => {
+    const lib = gen(
+      "struct h; typedef struct h h_t; int f(h_t *a, h_t *b); int g(const h_t *a, const h_t *b); h_t *mk(void); void fr(h_t *h);",
+      { free: ["fr"] },
+    ).files["src/lib.rs"];
+    expect(lib).toContain("if a as *const u8 == b as *const u8 {");
+    const gSection = lib.slice(lib.indexOf("fn g("), lib.indexOf("fn mk("));
+    expect(gSection).not.toContain("as *const u8 ==");
+    const fSection = lib.slice(lib.indexOf("fn f("), lib.indexOf("fn g("));
+    expect(fSection).toContain("return Errno::Inval.code();");
+    expect(fSection.indexOf("as *const u8 ==")).toBeLessThan(fSection.indexOf("&mut *a"));
+  });
+
+  it("allocates constructor handles fallibly and returns NULL on failure", () => {
+    // Box::try_new is unstable, so the emitter allocates fallibly by hand:
+    // on allocation failure the prepared value is dropped and NULL returned.
+    const lib = gen("struct h; typedef struct h h_t; h_t *mk(int x); void fr(h_t *h);", { free: ["fr"] }).files["src/lib.rs"];
+    expect(lib).toContain("std::alloc::alloc(core::alloc::Layout::new::<safe::H>())");
+    expect(lib).toContain("drop(fva_v);");
+    expect(lib).not.toContain("Box::new(fva_v)");
+  });
+
+  it("build fragments honour CARGO_BUILD_TARGET and warn about .DEFAULT_GOAL ordering", () => {
+    const g = gen("int f(void);");
+    const mk = g.files["fva-shim.mk"];
+    expect(mk).toContain("$(if $(CARGO_BUILD_TARGET),$(CARGO_BUILD_TARGET)/)release/");
+    expect(mk).toContain("--target $(CARGO_BUILD_TARGET)");
+    expect(mk).toContain(".DEFAULT_GOAL");
+    const cm = g.files["fva-shim.cmake"];
+    expect(cm).toContain("ENV{CARGO_BUILD_TARGET}");
+    expect(cm).toContain("--target");
+    expect(cm).toContain("BYPRODUCTS");
+  });
+
+  it("checkShim reports a directory in place of src/safe.rs as invalid, not in sync", () => {
+    const dir = tmp("fva-shim-safedir-");
+    const g = generateShim(parseHeader(readFileSync(TOK_H, "utf-8"), TOK_H), "tokenizer", { free: ["tok_free"] });
+    writeShim(dir, g);
+    rmSync(join(dir, "src", "safe.rs"));
+    mkdirSync(join(dir, "src", "safe.rs"));
+    expect(checkShim(dir, g)).toEqual([{ file: "src/safe.rs", problem: "invalid" }]);
+    // Exclusive create must not truncate it either: the directory is kept, not replaced.
+    const r = writeShim(dir, g);
+    expect(r.safeKept).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Candidate, daikonCandidates } from "../src/assess.js";
 import { checkIntentFormat, emitIntentDrafts, entryOf, idPrefix } from "../src/intent.js";
-import { decideCandidate, writeCandidates } from "../src/review.js";
+import { decideCandidate, markFalsified, writeCandidates } from "../src/review.js";
 
 function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), "fva-intent-"));
@@ -83,6 +83,79 @@ describe("draft intent files from legacy candidates (issue #5)", () => {
     expect(after).toContain("promoted by review");
     expect(idOf(after, "CAND-D002")).toBe(keptId);
     expect(checkIntentFormat(after)).toEqual([]);
+  });
+
+  it("falsification takes precedence over promotion in the review text", () => {
+    const root = mkdtempSync(join(tmpdir(), "fva-intent-"));
+    writeCandidates(root, [
+      { id: "CAND-900", origin: "eva", statement: "n ∈ {{ 0 }}", evidence: ".fva/assess/eva-fooFn.txt", falsified: false, entryPoint: "fooFn", decision: "promoted" },
+    ]);
+    markFalsified(root, ["CAND-900"], "fuzz run 1");
+    const out = join(root, "intent");
+    emitIntentDrafts(root, out);
+    const text = readFileSync(join(out, "fooFn", "intent.md"), "utf-8");
+    expect(text).toContain("falsified by fuzzing");
+    expect(text).not.toContain("ready to become a spec proposal");
+  });
+
+  it("requirement IDs survive renumbering when an earlier candidate disappears", () => {
+    const root = mkdtempSync(join(tmpdir(), "fva-intent-"));
+    const x: Candidate = { id: "CAND-001", origin: "eva", statement: "x ∈ {{ NULL }}", evidence: ".fva/assess/eva-fooFn.txt", falsified: false, entryPoint: "fooFn" };
+    const y: Candidate = { id: "CAND-002", origin: "eva", statement: "y ∈ {{ NULL }}", evidence: ".fva/assess/eva-fooFn.txt", falsified: false, entryPoint: "fooFn" };
+    writeCandidates(root, [x, y]);
+    const out = join(root, "intent");
+    emitIntentDrafts(root, out);
+    const idOf = (text: string, cand: string) => text.split(/^### /m).find((s) => s.includes(`Candidate: ${cand} `))?.split("\n")[0];
+    const before = readFileSync(join(out, "fooFn", "intent.md"), "utf-8");
+    const yId = idOf(before, "CAND-002");
+    const xId = idOf(before, "CAND-001");
+    expect(yId).toBeTruthy();
+    expect(xId).toBeTruthy();
+    expect(yId).not.toBe(xId);
+    // Next assessment: x is gone, y is renumbered CAND-001 by the queue.
+    writeCandidates(root, [{ ...y, id: "CAND-001" }]);
+    emitIntentDrafts(root, out);
+    const after = readFileSync(join(out, "fooFn", "intent.md"), "utf-8");
+    expect(idOf(after, "CAND-001")).toBe(yId);
+    expect(idOf(after, "CAND-001")).not.toBe(xId);
+  });
+
+  it("identical statements from distinct candidates still get distinct requirement IDs", () => {
+    const root = mkdtempSync(join(tmpdir(), "fva-intent-"));
+    const mk = (id: string): Candidate => ({ id, origin: "eva", statement: "n ∈ {{ 0 }}", evidence: ".fva/assess/eva-fooFn.txt", falsified: false, entryPoint: "fooFn" });
+    writeCandidates(root, [mk("CAND-001"), mk("CAND-002")]);
+    const out = join(root, "intent");
+    emitIntentDrafts(root, out);
+    const text = readFileSync(join(out, "fooFn", "intent.md"), "utf-8");
+    expect(checkIntentFormat(text)).toEqual([]);
+    emitIntentDrafts(root, out);
+    expect(readFileSync(join(out, "fooFn", "intent.md"), "utf-8")).toBe(text);
+  });
+
+  it("legacy candidate-id migration is consumed: a later CAND-001 does not inherit the old ID", () => {
+    const root = mkdtempSync(join(tmpdir(), "fva-intent-"));
+    const y: Candidate = { id: "CAND-001", origin: "eva", statement: "y ∈ {{ NULL }}", evidence: ".fva/assess/eva-fooFn.txt", falsified: false, entryPoint: "fooFn" };
+    writeCandidates(root, [y]);
+    // Seed a legacy (pre-stable-key) map: CAND-001 -> FOOFN-01.
+    const mapDir = join(root, ".fva", "assess");
+    mkdirSync(mapDir, { recursive: true });
+    writeFileSync(join(mapDir, "intent-ids.json"), JSON.stringify({ "CAND-001": "FOOFN-01" }));
+    const out = join(root, "intent");
+    const idOf = (text: string, cand: string) => text.split(/^### /m).find((s) => s.includes(`Candidate: ${cand} `))?.split("\n")[0];
+    emitIntentDrafts(root, out);
+    const first = readFileSync(join(out, "fooFn", "intent.md"), "utf-8");
+    expect(idOf(first, "CAND-001")).toBe("FOOFN-01");
+    const persisted = JSON.parse(readFileSync(join(mapDir, "intent-ids.json"), "utf-8")) as Record<string, string>;
+    expect(persisted["CAND-001"]).toBeUndefined();
+    expect(Object.values(persisted)).toContain("FOOFN-01");
+    // Later run: w is renumbered CAND-001, y moves to CAND-002. w must not
+    // inherit FOOFN-01; y keeps it via its identity key.
+    const w: Candidate = { ...y, id: "CAND-001", statement: "w ∈ {{ NULL }}" };
+    writeCandidates(root, [w, { ...y, id: "CAND-002" }]);
+    emitIntentDrafts(root, out);
+    const second = readFileSync(join(out, "fooFn", "intent.md"), "utf-8");
+    expect(idOf(second, "CAND-002")).toBe("FOOFN-01");
+    expect(idOf(second, "CAND-001")).not.toBe("FOOFN-01");
   });
 
   it("format check mirrors open-pdd: missing labels, bad labels, duplicates, no requirements", () => {

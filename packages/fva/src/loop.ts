@@ -19,6 +19,25 @@ import { HarnessModel } from "./model.js";
 import { proposeRepair } from "./repair.js";
 import { triage } from "./triage.js";
 
+/** A HarnessModel may carry the identity of whoever produced its output
+ *  (setupModel: the configured endpoint; the faux stub: flagged via
+ *  `faux`). The repair audit trail must name the producing instance. */
+export interface IdentifiedModel {
+  identity?: { model: string; endpoint: string };
+}
+
+/** Identity to record for a repair proposal: the producing model's own
+ *  identity when it carries one, an explicit stub identity for scripted
+ *  (faux) responses, otherwise the configured model/endpoint. */
+export function repairIdentity(
+  model: HarnessModel & IdentifiedModel,
+  configured: { model: string; endpoint: string },
+): { model: string; endpoint: string } {
+  if (model.identity) return model.identity;
+  if (model.faux) return { model: "faux-stub", endpoint: "recorded stub (no endpoint)" };
+  return configured;
+}
+
 export interface ProveOptions {
   /** Project root: holds .fva/ (ledger, secret) and docs/change-requests. */
   root: string;
@@ -56,13 +75,14 @@ export async function proveProject(opts: ProveOptions): Promise<ProveResult> {
   const appliedRepairs: string[] = [];
   const changeRequests: string[] = [];
   // The model is wrapped so every call is budget-checked and recorded.
-  const model: HarnessModel = {
+  const model: HarnessModel & IdentifiedModel = {
     async ask(system, user) {
       budget.check();
       budget.recordModelCall();
       return opts.model.ask(system, user);
     },
     faux: opts.model.faux,
+    identity: (opts.model as HarnessModel & IdentifiedModel).identity,
   };
   const maxRounds = opts.maxRepairRounds ?? 3;
 
@@ -120,7 +140,7 @@ export async function proveProject(opts: ProveOptions): Promise<ProveResult> {
         diff: draft.diff,
         rationale: draft.rationale,
         proposedAt: new Date().toISOString(),
-        proposedBy: { model: opts.config.model.model, endpoint: opts.config.model.baseUrl },
+        proposedBy: repairIdentity(opts.model, { model: opts.config.model.model, endpoint: opts.config.model.baseUrl }),
       };
       ledger.save(`repair proposed for ${ob.id}`);
 

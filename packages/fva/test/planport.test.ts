@@ -357,6 +357,106 @@ describe("CLI entry (plan-port)", () => {
   });
 });
 
+describe("review fixes: grouping identity, internal cross-module calls, assigned callees", () => {
+  it("tu: keeps foo.c and foo.cpp as distinct modules", () => {
+    const g: TraceGraph = {
+      symbols: [
+        sym({ usr: "c:@F@a", file: "/p/foo.c" }),
+        sym({ usr: "c:@F@b", file: "/p/foo.cpp", calls: ["c:@F@a"] }),
+      ],
+    };
+    const plan = planPort(g, { group: "tu" });
+    expect(plan.modules).toHaveLength(2);
+    expect(new Set(plan.modules.map((m) => m.slug)).size).toBe(2);
+    expect(plan.modules.map((m) => m.files)).toEqual(expect.arrayContaining([["foo.c"], ["foo.cpp"]]));
+  });
+
+  it("dir: the source root is distinct from a nested directory with the same basename", () => {
+    const g: TraceGraph = {
+      symbols: [
+        sym({ usr: "c:@F@a", file: "/p/src/a.c" }),
+        sym({ usr: "c:@F@b", file: "/p/src/src/b.c", calls: ["c:@F@a"] }),
+      ],
+    };
+    const plan = planPort(g, { group: "dir" });
+    expect(plan.modules).toHaveLength(2);
+    expect(new Set(plan.modules.map((m) => m.slug)).size).toBe(2);
+    expect(plan.modules.map((m) => m.files)).toEqual(expect.arrayContaining([["a.c"], ["src/b.c"]]));
+  });
+
+  it("an internal (static) helper called from another module is a gap; same-module calls are not", () => {
+    const helper = "c:/p/mod.c@F@helper";
+    const g: TraceGraph = {
+      symbols: [
+        sym({ usr: "c:@F@api", file: "/p/mod.c", calls: [helper] }),
+        sym({ usr: helper, file: "/p/mod.c" }),
+      ],
+    };
+    const split = parseModuleMap(
+      JSON.stringify({
+        version: 1,
+        modules: [
+          { name: "A", functions: ["api"] },
+          { name: "B", functions: ["helper"] },
+        ],
+      }),
+    );
+    const plan = planPort(g, { group: "map", map: split });
+    const gap = plan.gaps.find((x) => x.id === `internal:${helper}`);
+    expect(gap).toBeDefined();
+    expect(gap!.kind).toBe("internal");
+    expect(plan.modules.find((m) => m.name === "B")!.blockedBy).toContain(gap!.slug);
+    expect(renderPlan(plan)).toContain("internal linkage");
+
+    const together = parseModuleMap(
+      JSON.stringify({ version: 1, modules: [{ name: "A", functions: ["api", "helper"] }] }),
+    );
+    expect(planPort(g, { group: "map", map: together }).gaps.filter((x) => x.kind === "internal")).toEqual([]);
+  });
+
+  it("an assigned unknown callee stays an implementation obligation of its module", () => {
+    const g: TraceGraph = {
+      symbols: [
+        sym({ usr: "c:@F@a", file: "/p/a.c", calls: ["c:@F@x"] }),
+        sym({ usr: "c:@F@b", file: "/p/b.c" }),
+        sym({ usr: "c:@F@x", file: "/p/x.h", definition: false, calls: undefined }),
+      ],
+    };
+    const m = parseModuleMap(
+      JSON.stringify({
+        version: 1,
+        modules: [
+          { name: "A", functions: ["a"] },
+          { name: "B", functions: ["b"] },
+        ],
+      }),
+    );
+    const assigned = parseResolutions(
+      JSON.stringify({
+        version: 1,
+        decisions: [{ gap: "unknown:c:@F@x", module: "B", rationale: "B will define x" }],
+      }),
+    );
+    const plan = planPort(g, { group: "map", map: m, resolve: assigned });
+    expect(plan.gaps).toEqual([]);
+    const b = plan.modules.find((x) => x.name === "B")!;
+    expect(b.assigned).toEqual([{ usr: "c:@F@x", name: "x", declaredAt: ["x.h:1"] }]);
+    const text = renderPlan(plan);
+    expect(text).toContain("must define");
+    expect(text).toContain("x");
+
+    const external = parseResolutions(
+      JSON.stringify({
+        version: 1,
+        decisions: [{ gap: "unknown:c:@F@x", external: true, rationale: "keeps calling C x" }],
+      }),
+    );
+    const plan2 = planPort(g, { group: "map", map: m, resolve: external });
+    expect(plan2.modules.find((x) => x.name === "A")!.externalCalls).toEqual(["c:@F@x"]);
+    expect(plan2.modules.find((x) => x.name === "B")!.assigned).toEqual([]);
+  });
+});
+
 // superswarm is not vendored. When SUPERSWARM_DIR points at a checkout,
 // the generated plans go through superswarm's own parser (the one its
 // broker runs at `superswarm start`). Without it this block is reported as

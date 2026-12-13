@@ -15,8 +15,18 @@
 // C names are kept verbatim.
 #![allow(non_camel_case_types, non_snake_case)]
 
-#[cfg(not(target_os = "linux"))]
-compile_error!("the error codes in this shim are Linux errno values; check them before building for another target");
+#[cfg(not(all(
+    target_os = "linux",
+    any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "riscv32",
+        target_arch = "riscv64"
+    )
+)))]
+compile_error!("the error codes in this shim are the asm-generic Linux errno values, which not every Linux ABI uses (for example ENODATA differs on Linux/SPARC); build for a supported Linux target or port the table");
 
 #[forbid(unsafe_code)]
 pub mod safe;
@@ -104,7 +114,23 @@ pub unsafe extern "C" fn tok_new(text: *const c_char) -> *mut tok_t {
     // points to a NUL-terminated string that outlives this call.
     let text = unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes();
     match safe::tok_new(text) {
-        Ok(fva_v) => Box::into_raw(Box::new(fva_v)).cast::<tok_t>(),
+        Ok(fva_v) => {
+            // fva-unsafe: tokenizer.tok_new.alloc
+            // SAFETY: Layout::new::<safe::Tok>() describes the value;
+            // alloc returns suitably aligned memory for it or null. On null
+            // the value is dropped (released) and NULL returned below.
+            let fva_p = unsafe { std::alloc::alloc(core::alloc::Layout::new::<safe::Tok>()) };
+            if fva_p.is_null() {
+                drop(fva_v);
+                core::ptr::null_mut()
+            } else {
+                // fva-unsafe: tokenizer.tok_new.handle
+                // SAFETY: fva_p is the non-null allocation above, sized and
+                // aligned for safe::Tok; writing moves the value into it.
+                unsafe { core::ptr::write(fva_p.cast::<safe::Tok>(), fva_v) };
+                fva_p.cast::<tok_t>()
+            }
+        }
         Err(_) => core::ptr::null_mut(),
     }
 }
@@ -140,18 +166,19 @@ pub unsafe extern "C" fn tok_next(
     }
     // fva-unsafe: tokenizer.tok_next.t
     // SAFETY: `t` is non-null (checked above). Caller contract: it came
-    // from this module's constructor, has not been freed, and is not in use
-    // by another call.
+    // from this module's constructor, has not been freed, is not in use
+    // by another call, and does not alias another handle argument of this call.
     let t = unsafe { &mut *t.cast::<safe::Tok>() };
-    let buf: &mut [u8] = if cap == 0 {
+    let buf: &mut [core::mem::MaybeUninit<u8>] = if cap == 0 {
         &mut []
     } else {
         // fva-unsafe: tokenizer.tok_next.buf
         // SAFETY: `buf` is non-null (NULL with a non-zero length is rejected
         // above) and `cap` elements fit in isize::MAX bytes.
-        // Caller contract: `buf` points to `cap` writable elements, not
+        // The elements may be uninitialised: a MaybeUninit slice is valid over them.
+        // Caller contract: `buf` points to `cap` writable (possibly uninitialised) elements, not
         // aliased by another buffer or out-parameter of this call.
-        unsafe { core::slice::from_raw_parts_mut(buf.cast::<u8>(), cap) }
+        unsafe { core::slice::from_raw_parts_mut(buf.cast::<core::mem::MaybeUninit<u8>>(), cap) }
     };
     match safe::tok_next(t, buf) {
         Ok(fva_v) => {
@@ -244,7 +271,7 @@ mod fva_kani_harnesses {
         // fva-unsafe(kani-only): the call under test. No pointer here may be
         // dereferenced; Kani fails the harness if the shim does.
         // SAFETY: see above.
-        let fva_rc = unsafe { tok_new(text) };
+        let fva_rc = unsafe { super::tok_new(text) };
         assert!(fva_rc.is_null());
     }
 
@@ -258,7 +285,7 @@ mod fva_kani_harnesses {
         // fva-unsafe(kani-only): the call under test. No pointer here may be
         // dereferenced; Kani fails the harness if the shim does.
         // SAFETY: see above.
-        let fva_rc = unsafe { tok_next(t, buf, cap, out_len) };
+        let fva_rc = unsafe { super::tok_next(t, buf, cap, out_len) };
         assert_eq!(fva_rc, Errno::Inval.code());
     }
 
@@ -273,7 +300,7 @@ mod fva_kani_harnesses {
         // fva-unsafe(kani-only): the call under test. No pointer here may be
         // dereferenced; Kani fails the harness if the shim does.
         // SAFETY: see above.
-        let fva_rc = unsafe { tok_next(t, buf, cap, out_len) };
+        let fva_rc = unsafe { super::tok_next(t, buf, cap, out_len) };
         assert_eq!(fva_rc, Errno::Inval.code());
     }
 
@@ -288,7 +315,7 @@ mod fva_kani_harnesses {
         // fva-unsafe(kani-only): the call under test. No pointer here may be
         // dereferenced; Kani fails the harness if the shim does.
         // SAFETY: see above.
-        let fva_rc = unsafe { tok_next(t, buf, cap, out_len) };
+        let fva_rc = unsafe { super::tok_next(t, buf, cap, out_len) };
         assert_eq!(fva_rc, Errno::Inval.code());
     }
 
@@ -302,7 +329,7 @@ mod fva_kani_harnesses {
         // fva-unsafe(kani-only): the call under test. No pointer here may be
         // dereferenced; Kani fails the harness if the shim does.
         // SAFETY: see above.
-        let fva_rc = unsafe { tok_next(t, buf, cap, out_len) };
+        let fva_rc = unsafe { super::tok_next(t, buf, cap, out_len) };
         assert_eq!(fva_rc, Errno::Inval.code());
     }
 
@@ -317,7 +344,7 @@ mod fva_kani_harnesses {
         // fva-unsafe(kani-only): the call under test. No pointer here may be
         // dereferenced; Kani fails the harness if the shim does.
         // SAFETY: see above.
-        let fva_rc = unsafe { tok_next(t, buf, cap, out_len) };
+        let fva_rc = unsafe { super::tok_next(t, buf, cap, out_len) };
         assert_eq!(fva_rc, Errno::Inval.code());
     }
 
@@ -329,7 +356,7 @@ mod fva_kani_harnesses {
         // fva-unsafe(kani-only): the call under test. No pointer here may be
         // dereferenced; Kani fails the harness if the shim does.
         // SAFETY: see above.
-        let fva_rc = unsafe { tok_count(text, out) };
+        let fva_rc = unsafe { super::tok_count(text, out) };
         assert_eq!(fva_rc, Errno::Inval.code());
     }
 
@@ -341,7 +368,7 @@ mod fva_kani_harnesses {
         // fva-unsafe(kani-only): the call under test. No pointer here may be
         // dereferenced; Kani fails the harness if the shim does.
         // SAFETY: see above.
-        let fva_rc = unsafe { tok_count(text, out) };
+        let fva_rc = unsafe { super::tok_count(text, out) };
         assert_eq!(fva_rc, Errno::Inval.code());
     }
 
@@ -354,7 +381,7 @@ mod fva_kani_harnesses {
         // fva-unsafe(kani-only): the call under test. No pointer here may be
         // dereferenced; Kani fails the harness if the shim does.
         // SAFETY: see above.
-        let fva_rc = unsafe { tok_count(text, out) };
+        let fva_rc = unsafe { super::tok_count(text, out) };
         assert_eq!(fva_rc, Errno::Inval.code());
     }
 
@@ -363,6 +390,6 @@ mod fva_kani_harnesses {
         // `tok_free(NULL)` is a no-op, like free(NULL).
         // fva-unsafe(kani-only): the call under test with a null handle.
         // SAFETY: see above.
-        unsafe { tok_free(core::ptr::null_mut()) };
+        unsafe { super::tok_free(core::ptr::null_mut()) };
     }
 }

@@ -15,6 +15,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { dependencyFingerprint } from "./supplychain.js";
 
 // ---------- evidence context ----------
 
@@ -46,6 +47,9 @@ export interface Receipt {
 export interface SupplyChainReport {
   tools: Array<{ tool: string; ran: boolean; detail: string }>;
   findings: Array<{ tool: string; id: string; package?: string; severity?: string; message: string; exception?: { reason: string; reviewed_by?: string | null } }>;
+  /** Fingerprint of the dependency files the review ran against (absent
+   *  in legacy reports written before binding was recorded). */
+  dependencyFingerprint?: string;
 }
 
 function sha(path: string): string {
@@ -103,24 +107,69 @@ export interface SelectorResult {
 const ev = (ctx: EvidenceContext, ...paths: string[]) =>
   paths.map((p) => ctx.files.get(p)).filter((x): x is EvidenceFile => !!x);
 
+/** Files loadContext can load from a bundle (plus results/*.json). Sealed
+ *  entries outside this set (project/**, ...) are never loaded by the TS
+ *  views, so their absence is not an integrity problem here. */
+const LOADABLE_FILES = new Set(["receipt.json", "sbom.cdx.json", "provenance.intoto.json", "replay.sh", "diff/diff-run.json"]);
+const loadable = (rel: string): boolean =>
+  LOADABLE_FILES.has(rel) || (/^results\/[^/]+\.json$/.test(rel));
+
+/** Problems found when checking the loaded bundle files against
+ *  manifest.hashes. Empty when there is no hashes map (legacy bundles and
+ *  synthetic in-memory contexts keep their previous behaviour) or when
+ *  every loaded bundle file matches its sealed hash. A sealed loadable
+ *  file that is missing from the bundle is a problem too (fva-mcp replay
+ *  rejects it), as is a loaded file absent from the manifest. Files
+ *  outside the bundle (.fva/...) and manifest.json itself (never hashed)
+ *  are skipped. */
+export function bundleIntegrityProblems(ctx: EvidenceContext): string[] {
+  const hashes = ctx.manifest?.["hashes"];
+  if (!hashes || typeof hashes !== "object" || Array.isArray(hashes)) return [];
+  const sealed = hashes as Record<string, unknown>;
+  const problems: string[] = [];
+  for (const [rel, want] of Object.entries(sealed)) {
+    const f = ctx.files.get(rel);
+    if (f) {
+      if (typeof want === "string" && f.sha256 !== want) problems.push(`${rel} changed since export`);
+    } else if (loadable(rel)) {
+      problems.push(`${rel} listed in the manifest but missing`);
+    }
+  }
+  for (const rel of ctx.files.keys()) {
+    if (rel.startsWith(".fva/") || rel === "manifest.json") continue;
+    if (!(rel in sealed)) problems.push(`${rel} is not in the manifest hashes`);
+  }
+  return problems;
+}
+
 /** Evaluate one evidence selector against the context. */
 export function evaluate(ctx: EvidenceContext, selector: string): SelectorResult {
   const r = (ok: boolean, detail: string, evidence: EvidenceFile[] = []) => ({ selector, ok, detail, evidence });
   const [kind, arg] = selector.split(":", 2);
+  // A bundle whose loaded files no longer match manifest.hashes cannot
+  // mark anything met: fva-mcp replay would reject it as tampered.
+  const integrity = bundleIntegrityProblems(ctx);
+  const unsealed = () => (integrity.length ? `bundle integrity unverified (${integrity.join("; ")}); selector left open` : null);
   switch (kind) {
     case "gate": {
+      const bad = unsealed();
+      if (bad) return r(false, bad, ev(ctx, "receipt.json"));
       const g = ctx.receipt?.run?.gates?.find((x) => x.gate === arg);
       if (!g) return r(false, `no ${arg} gate result in the receipt (export with --with-results)`);
       const files = ev(ctx, "receipt.json", `results/${arg}.json`);
       return r(g.status === "pass", `${arg}: ${g.status}${g.summary ? ` (${g.summary})` : ""}`, files);
     }
     case "requirements": {
+      const badReq = unsealed();
+      if (badReq) return r(false, badReq, ev(ctx, "receipt.json"));
       const reqs = ctx.receipt?.requirements ?? [];
       if (!reqs.length) return r(false, "no requirements in the receipt");
       const unlabelled = reqs.filter((q) => !q.evidence);
       return r(!unlabelled.length, unlabelled.length ? `unlabelled: ${unlabelled.map((q) => q.id).join(", ")}` : `${reqs.length} requirements, each labelled`, ev(ctx, "receipt.json"));
     }
     case "register": {
+      const badReg = unsealed();
+      if (badReg) return r(false, badReg, ev(ctx, "receipt.json"));
       if (!ctx.receipt) return r(false, "no receipt");
       const pending = ctx.receipt.register.filter((e) => !String(e["signoff"] ?? e["sign_off"] ?? "").trim() || /pending/i.test(String(e["signoff"] ?? e["sign_off"])));
       return r(!pending.length, `${ctx.receipt.register.length} register entries, ${pending.length} not signed off`, ev(ctx, "receipt.json"));
@@ -135,6 +184,8 @@ export function evaluate(ctx: EvidenceContext, selector: string): SelectorResult
       return r(typeof rev === "string", typeof rev === "string" ? `toolchain ${rev}` : "no toolchain revision in the manifest", ev(ctx, "manifest.json"));
     }
     case "sbom": {
+      const badSbom = unsealed();
+      if (badSbom) return r(false, badSbom, ev(ctx, "sbom.cdx.json"));
       const f = ctx.files.get("sbom.cdx.json");
       if (!f) return r(false, "no SBOM in the bundle");
       const sbom = readJson<{ components?: unknown[]; metadata?: { properties?: Array<{ value: string }> } }>(join(ctx.bundleDir, "sbom.cdx.json"));
@@ -142,12 +193,16 @@ export function evaluate(ctx: EvidenceContext, selector: string): SelectorResult
       return r(true, `${sbom?.components?.length ?? 0} components${notes.length ? `; note: ${notes.join("; ")}` : ""}`, [f]);
     }
     case "provenance": {
+      const badProv = unsealed();
+      if (badProv) return r(false, badProv, ev(ctx, "provenance.intoto.json"));
       const f = ctx.files.get("provenance.intoto.json");
       if (!f) return r(false, "no provenance in the bundle");
       if (arg === "signed") return r(false, "provenance is unsigned (SLSA Build L1 at most); signing is not implemented", [f]);
       return r(true, "SLSA v1 provenance (unsigned)", [f]);
     }
     case "diff": {
+      const badDiff = unsealed();
+      if (badDiff) return r(false, badDiff, ev(ctx, "diff/diff-run.json"));
       const d = ctx.diffRun;
       if (!d?.summary) return r(false, "no differential run in the bundle (fva diff)");
       const s = d.summary;
@@ -156,6 +211,22 @@ export function evaluate(ctx: EvidenceContext, selector: string): SelectorResult
     case "dependency-review": {
       const sc = ctx.supplyChain;
       if (!sc) return r(false, "no dependency review (fva supply-chain)");
+      // Bind the (live, root-level) report to this bundle: when the bundle
+      // carries its project, the report's dependency fingerprint must
+      // match the bundled dependency files. A clean report written for
+      // another project — or a legacy report with no fingerprint — must
+      // not mark this bundle's objective met. Bundles without a project
+      // copy carry no identity to check against and keep legacy behaviour.
+      const bundledProject = join(ctx.bundleDir, "project");
+      if (existsSync(bundledProject)) {
+        const files = ev(ctx, ".fva/supply-chain.json");
+        if (!sc.dependencyFingerprint) {
+          return r(false, "dependency review is not bound to this bundle: the report has no dependency fingerprint (legacy report; re-run fva supply-chain)", files);
+        }
+        if (sc.dependencyFingerprint !== dependencyFingerprint(bundledProject)) {
+          return r(false, "dependency review was produced for a different project/dependency set than this bundle (not bound to the bundled project)", files);
+        }
+      }
       const missing = sc.tools.filter((t) => !t.ran).map((t) => `${t.tool} (${t.detail})`);
       // Warnings (cargo-deny duplicate versions) are listed, not blocking.
       const open = sc.findings.filter((f) => f.severity !== "warning" && !f.exception?.reviewed_by);
@@ -314,17 +385,11 @@ export function buildGsn(ctx: EvidenceContext): Gsn {
   const title = ctx.receipt?.title ?? "project";
   const receipt = ctx.files.get("receipt.json");
 
-  const claim = (id: string, text: string, supports: EvidenceFile[]) => {
-    const a = approvals[id];
-    let status: GsnStatus = "undeveloped";
-    if (a && supports.length) {
-      const now = Object.fromEntries(supports.map((e) => [e.path, e.sha256]));
-      const same =
-        Object.keys(a.evidence).length === supports.length &&
-        Object.entries(a.evidence).every(([p, h]) => now[p] === h);
-      status = same ? "developed" : "stale";
-    }
-    nodes.push({ id, type: "goal", text, status, approvedBy: a?.approved_by });
+  // Statuses are assigned after the whole graph exists (below), because a
+  // parent claim's approval fingerprint covers its descendants' evidence,
+  // which is only built further down.
+  const claim = (id: string, text: string, _supports: EvidenceFile[]) => {
+    nodes.push({ id, type: "goal", text, status: "undeveloped" });
   };
   const solution = (id: string, text: string, e: EvidenceFile | undefined, parent: string) => {
     nodes.push({ id, type: "solution", text, evidence: e });
@@ -362,7 +427,9 @@ export function buildGsn(ctx: EvidenceContext): Gsn {
         if (f) support.push(f);
       }
       for (const c of ctx.diffRun?.cases ?? []) {
-        if (c.requirement === q.id && c.result.differential.outcome === "equal") {
+        // Differential evidence is `tested` evidence only: it must never
+        // be the sole support of a `proved` requirement's claim.
+        if (label === "tested" && c.requirement === q.id && c.result.differential.outcome === "equal") {
           const f = ctx.files.get("diff/diff-run.json");
           sols.push([`Sn-${q.id}-diff-${c.case_id}`, `fva diff case ${c.case_id}: equal to the legacy oracle (tested)`, f]);
           if (f && !support.includes(f)) support.push(f);
@@ -370,9 +437,6 @@ export function buildGsn(ctx: EvidenceContext): Gsn {
       }
       claim(gid, `${q.id}: ${q.summary ?? ""}`.trim(), support);
       links.push({ from: sid, to: gid, kind: "supportedBy" });
-      if (!sols.length) {
-        nodes.find((n) => n.id === gid)!.status = "undeveloped";
-      }
       for (const [id, text, f] of sols) solution(id, text, f, gid);
     }
   }
@@ -398,12 +462,89 @@ export function buildGsn(ctx: EvidenceContext): Gsn {
     links.push({ from: "S-EQ", to: "G-EQ-proofs", kind: "supportedBy" });
     if (vf) solution("Sn-EQ-proofs", `verify gate: ${v?.summary ?? "pass"}`, vf, "G-EQ-proofs");
   }
-  return { format: "fva-gsn", format_version: 1, title, nodes, links };
+
+  const gsn: Gsn = { format: "fva-gsn", format_version: 1, title, nodes, links };
+  // Assign approval statuses against each claim's full approval evidence
+  // (descendants and requirement definitions included). A saved approval
+  // whose evidence no longer matches — including when the current support
+  // has become empty — is stale; a claim never approved stays undeveloped.
+  for (const n of nodes) {
+    if (n.type !== "goal") continue;
+    const a = approvals[n.id];
+    n.approvedBy = a?.approved_by;
+    if (!a) {
+      n.status = "undeveloped";
+    } else {
+      const now = Object.fromEntries(expandedEvidence(ctx, gsn, n.id).map((e) => [e.path, e.sha256]));
+      const same =
+        Object.keys(now).length > 0 &&
+        Object.keys(a.evidence).length === Object.keys(now).length &&
+        Object.entries(a.evidence).every(([p, h]) => now[p] === h);
+      n.status = same ? "developed" : "stale";
+    }
+  }
+  return gsn;
 }
 
-/** The evidence a requirement-level claim rests on: its solutions' files.
- *  (G0 rests on receipt.json and G-EQ on the diff run; see
- *  recordClaimApproval.) */
+/** The evidence an approval of `claimId` actually covers: its solutions'
+ *  files, every descendant solution's files (so G0/G-EQ go stale when
+ *  differential or verification evidence changes), the receipt for G0,
+ *  and — for requirement claims with real support — a fingerprint of the
+ *  requirement definition itself (so rewording a requirement in the
+ *  receipt invalidates its approval). */
+function expandedEvidence(ctx: EvidenceContext, gsn: Gsn, claimId: string): EvidenceFile[] {
+  const out = new Map<string, EvidenceFile>();
+  const visit = (id: string, seen: Set<string>) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    for (const l of gsn.links) {
+      if (l.from !== id || l.kind !== "supportedBy") continue;
+      const n = gsn.nodes.find((x) => x.id === l.to);
+      if (!n) continue;
+      if (n.type === "solution") {
+        if (n.evidence) out.set(n.evidence.path, n.evidence);
+      } else {
+        visit(n.id, seen);
+      }
+    }
+  };
+  visit(claimId, new Set());
+  if (claimId === "G0") {
+    const r = ctx.files.get("receipt.json");
+    if (r) out.set(r.path, r);
+  }
+  if (!out.size) return [];
+  const parents = new Set(["G0", "G-EQ", "G-EQ-diff", "G-EQ-hazard", "G-EQ-proofs"]);
+  if (!parents.has(claimId) && claimId.startsWith("G-")) {
+    const req = ctx.receipt?.requirements?.find((q) => q.id === claimId.slice(2));
+    if (req) {
+      const path = `receipt.json#requirements/${req.id}`;
+      out.set(path, { path, sha256: createHash("sha256").update(JSON.stringify(req)).digest("hex") });
+    }
+  }
+  return [...out.values()];
+}
+
+/** Canonical fingerprint of an evidence path->sha256 map. */
+export function evidenceFingerprint(evidence: Record<string, string>): string {
+  const h = createHash("sha256");
+  for (const p of Object.keys(evidence).sort()) {
+    h.update(p);
+    h.update("\0");
+    h.update(evidence[p]);
+    h.update("\0");
+  }
+  return h.digest("hex");
+}
+
+/** The approval evidence for a claim in a fresh argument (see
+ *  expandedEvidence). Used to bind approval requests to evidence hashes. */
+export function claimApprovalEvidence(ctx: EvidenceContext, claimId: string): EvidenceFile[] {
+  return expandedEvidence(ctx, buildGsn(ctx), claimId);
+}
+
+/** The evidence directly under a claim: its own solutions' files.
+ *  (Approval records use the wider claimApprovalEvidence fingerprint.) */
 export function claimEvidence(gsn: Gsn, claimId: string): EvidenceFile[] {
   const out = new Map<string, EvidenceFile>();
   for (const l of gsn.links) {
@@ -414,14 +555,25 @@ export function claimEvidence(gsn: Gsn, claimId: string): EvidenceFile[] {
   return [...out.values()];
 }
 
-/** Record a named person's approval of a claim on its current evidence. */
-export function recordClaimApproval(root: string, ctx: EvidenceContext, claimId: string, by: string): ClaimApproval {
+/** Record a named person's approval of a claim on its current evidence.
+ *  When `expectedEvidenceFingerprint` is given (from the approval request
+ *  the person decided), the current evidence must match it exactly —
+ *  otherwise the decision covered different evidence and a fresh one is
+ *  required. */
+export function recordClaimApproval(
+  root: string,
+  ctx: EvidenceContext,
+  claimId: string,
+  by: string,
+  opts: { expectedEvidenceFingerprint?: string } = {},
+): ClaimApproval {
   const gsn = buildGsn(ctx);
   if (!gsn.nodes.some((n) => n.id === claimId && n.type === "goal")) throw new Error(`no claim ${claimId} in the argument`);
-  let evidence = claimEvidence(gsn, claimId);
-  if (claimId === "G0" && ctx.files.get("receipt.json")) evidence = [ctx.files.get("receipt.json")!];
-  if (claimId === "G-EQ" && ctx.files.get("diff/diff-run.json")) evidence = [ctx.files.get("diff/diff-run.json")!];
+  const evidence = expandedEvidence(ctx, gsn, claimId);
   if (!evidence.length) throw new Error(`${claimId} has no evidence to approve: it stays undeveloped`);
+  if (opts.expectedEvidenceFingerprint && opts.expectedEvidenceFingerprint !== evidenceFingerprint(Object.fromEntries(evidence.map((e) => [e.path, e.sha256])))) {
+    throw new Error(`${claimId}: evidence changed since the approval request was made; a fresh decision is required`);
+  }
   const p = approvalsPath(root);
   const all = readJson<{ claims?: Record<string, ClaimApproval> }>(p) ?? {};
   const a: ClaimApproval = {

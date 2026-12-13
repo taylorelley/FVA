@@ -283,17 +283,19 @@ impl Core {
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
-        // Copy the gate results next to the receipt.
+        // Copy the gate results next to the receipt. A re-export into the
+        // same directory first clears the previous results tree, so files
+        // the current run no longer produces cannot be sealed by mistake;
+        // a removal failure (other than NotFound) aborts the export
+        // rather than sealing a tree replay may not be able to rewrite.
         let results = config_dir.join("pdd/results");
+        remove_tree_strict(&out_dir.join("results"))?;
         if results.is_dir() {
             copy_dir_recursive(&results, &out_dir.join("results"))?;
         }
         // The project as verified (minus the results dir): replay re-runs
         // the gates on this copy and compares every verdict.
         copy_project(config_dir, &out_dir.join("project"))?;
-        // A differential run (issue #2), when the project has one: the
-        // record goes next to the receipt and replay re-runs it.
-        let diff_run = config_dir.join("diff").join(crate::diff::RUN_FILE);
         let mut contents = vec![
             "receipt.md",
             "receipt.json",
@@ -303,13 +305,19 @@ impl Core {
             "compare.py",
             "manifest.json",
         ];
-        // The project copy keeps the diff config, never its old results:
-        // replay writes a fresh run there.
-        let _ = std::fs::remove_dir_all(out_dir.join("project/diff/results"));
-        if diff_run.is_file() {
-            std::fs::create_dir_all(out_dir.join("diff")).map_err(|e| format!("{e}"))?;
-            std::fs::copy(&diff_run, out_dir.join("diff/diff-run.json"))
-                .map_err(|e| format!("cannot copy the diff run: {e}"))?;
+        // The project copy keeps the diff config, never replay-owned
+        // output (diff results, gate results, build output): replay
+        // regenerates those in place, and verify treats them as
+        // never-sealed. Removal failure aborts before anything is sealed.
+        for stale in ["project/diff/results", "project/pdd", "project/target"] {
+            remove_tree_strict(&out_dir.join(stale))?;
+        }
+        // A differential run (issue #2), when the project has one: the
+        // record goes next to the receipt and replay re-runs it — but
+        // only if it describes the snapshot being exported. When the
+        // current export has no diff run, any stale record from a
+        // previous export into this directory is removed before sealing.
+        if sync_diff_run(config_dir, out_dir)? {
             contents.push("diff/diff-run.json");
         }
         write_replay_scripts(out_dir)?;
@@ -421,11 +429,57 @@ impl Core {
         Ok(hmac_hex(&secret, &format!("{action}|{target}|{now}")) + "|" + &now.to_string())
     }
 
-    /// Verify a token for one action+target inside the lifetime window.
-    pub fn require_approval(&self, token: &str, action: &str, target: &str) -> Result<(), String> {
-        let (sig, when) = token
-            .split_once('|')
-            .ok_or_else(|| "approval token refused: malformed".to_string())?;
+    /// Like [`Self::issue_token`], but the token also commits to a digest
+    /// of the reviewed artifact (e.g. the normalisers file for
+    /// `lock-normalisers`): `sig|unix|digest`, with the signature over
+    /// `action|target|digest|unix`. A token minted for one digest cannot
+    /// authorise locking a different one (see
+    /// [`Self::require_approval_bound`]). The legacy two-field format
+    /// stays valid for the other actions.
+    pub fn issue_token_bound(
+        &self,
+        action: &str,
+        target: &str,
+        digest: &str,
+    ) -> Result<String, String> {
+        if digest.is_empty() || digest.contains('|') {
+            return Err("approval token refused: malformed digest".into());
+        }
+        let secret = self.secret()?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| format!("clock error: {e}"))?
+            .as_secs();
+        Ok(
+            hmac_hex(&secret, &format!("{action}|{target}|{digest}|{now}"))
+                + "|"
+                + &now.to_string()
+                + "|"
+                + digest,
+        )
+    }
+
+    fn verify_token(
+        &self,
+        token: &str,
+        action: &str,
+        target: &str,
+        digest: Option<&str>,
+    ) -> Result<(), String> {
+        let parts: Vec<&str> = token.split('|').collect();
+        let want_parts = if digest.is_some() { 3 } else { 2 };
+        if parts.len() != want_parts {
+            return Err("approval token refused: malformed".into());
+        }
+        let (sig, when) = (parts[0], parts[1]);
+        if let Some(want_digest) = digest {
+            if parts[2] != want_digest {
+                return Err(format!(
+                    "approval token refused: minted for digest {}, not the presented digest {want_digest}",
+                    parts[2]
+                ));
+            }
+        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|e| format!("clock error: {e}"))?
@@ -437,13 +491,35 @@ impl Core {
             return Err("approval token refused: expired".into());
         }
         let secret = self.secret()?;
-        let expected = hmac_hex(&secret, &format!("{action}|{target}|{issued}"));
+        let message = match digest {
+            Some(d) => format!("{action}|{target}|{d}|{issued}"),
+            None => format!("{action}|{target}|{issued}"),
+        };
+        let expected = hmac_hex(&secret, &message);
         if !constant_time_eq(sig.as_bytes(), expected.as_bytes()) {
             return Err(format!(
                 "approval token refused: not valid for {action} on {target}"
             ));
         }
         Ok(())
+    }
+
+    /// Verify a token for one action+target inside the lifetime window.
+    pub fn require_approval(&self, token: &str, action: &str, target: &str) -> Result<(), String> {
+        self.verify_token(token, action, target, None)
+    }
+
+    /// Verify a digest-bound token (see [`Self::issue_token_bound`]):
+    /// the token must have been minted for exactly `digest`, so approval
+    /// of a reviewed artifact cannot be spent on a later edit of it.
+    pub fn require_approval_bound(
+        &self,
+        token: &str,
+        action: &str,
+        target: &str,
+        digest: &str,
+    ) -> Result<(), String> {
+        self.verify_token(token, action, target, Some(digest))
     }
 }
 
@@ -465,6 +541,124 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+/// Remove a file or directory tree, treating NotFound as success and
+/// every other failure as fatal: export must never seal a stale or
+/// unrewritable tree under the illusion that it was cleaned.
+fn remove_tree_strict(path: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("cannot remove {}: {e}", path.display())),
+        },
+    }
+}
+
+/// Verify a diff run record describes the diff snapshot currently in
+/// `config_dir/diff`: the normaliser digest, the config and corpus
+/// digests, the included case ids and every per-case digest must match
+/// the inputs on disk. A record without binding fields (written before
+/// they existed) cannot be verified and is refused the same way. The
+/// error always tells the user to rerun the diff.
+fn verify_diff_run_binding(config_dir: &Path, record: &Value) -> Result<(), String> {
+    let diff_dir = config_dir.join("diff");
+    let rerun = format!(
+        "rerun `fva-mcp diff --config {}` before exporting",
+        diff_dir.display()
+    );
+    let setup = crate::diff::DiffSetup::load(&diff_dir).map_err(|e| {
+        format!("cannot verify the diff run record against the current snapshot ({e}); {rerun}")
+    })?;
+    let field = |name: &str| -> Result<String, String> {
+        record[name].as_str().map(String::from).ok_or_else(|| {
+            format!(
+                "diff run record carries no {name} binding (stale or pre-binding record); {rerun}"
+            )
+        })
+    };
+    let check = |name: &str, want: &str| -> Result<(), String> {
+        let got = field(name)?;
+        if got != want {
+            return Err(format!(
+                "diff run record does not describe the current diff snapshot: \
+                 {name} is {got}, current snapshot is {want}; {rerun}"
+            ));
+        }
+        Ok(())
+    };
+    check("normalisers_sha256", &setup.normalisers_sha256)?;
+    check("config_sha256", &setup.config_sha256())?;
+    check("corpus_sha256", &setup.corpus_sha256())?;
+    let recorded_ids: Vec<String> = record["case_ids"].as_array().ok_or_else(|| {
+        format!("diff run record carries no case_ids binding (stale or pre-binding record); {rerun}")
+    })?.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+    let current_ids: Vec<String> = setup.cases.iter().map(|c| c.id.clone()).collect();
+    if recorded_ids.len() != current_ids.len()
+        || recorded_ids.iter().any(|id| !current_ids.contains(id))
+    {
+        return Err(format!(
+            "diff run record does not describe the current diff snapshot: \
+             it covers cases {recorded_ids:?}, current corpus is {current_ids:?}; {rerun}"
+        ));
+    }
+    let recorded_cases = record["cases"]
+        .as_array()
+        .ok_or_else(|| format!("diff run record carries no cases; {rerun}"))?;
+    for case in &setup.cases {
+        let want = crate::diff::DiffSetup::case_sha256(case);
+        let got = recorded_cases
+            .iter()
+            .find(|c| c["case_id"].as_str() == Some(case.id.as_str()))
+            .and_then(|c| c["case_sha256"].as_str());
+        match got {
+            Some(g) if g == want => {}
+            Some(g) => {
+                return Err(format!(
+                    "diff run record does not describe the current diff snapshot: \
+                     case {} is {g} in the record, current snapshot is {want}; {rerun}",
+                    case.id
+                ))
+            }
+            None => {
+                return Err(format!(
+                    "diff run record does not describe the current diff snapshot: \
+                     case {} is missing from the record; {rerun}",
+                    case.id
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copy the current diff run record into the bundle (after verifying it
+/// binds to the snapshot being exported), or remove a stale record from
+/// a previous export into the same directory when this export has none.
+/// Returns whether a record was copied.
+fn sync_diff_run(config_dir: &Path, out_dir: &Path) -> Result<bool, String> {
+    let diff_run = config_dir.join("diff").join(crate::diff::RUN_FILE);
+    let dest = out_dir.join("diff/diff-run.json");
+    if diff_run.is_file() {
+        let text = std::fs::read_to_string(&diff_run)
+            .map_err(|e| format!("cannot read the diff run {}: {e}", diff_run.display()))?;
+        let record: Value = serde_json::from_str(&text).map_err(|e| {
+            format!(
+                "diff run record is not valid JSON ({e}); rerun `fva-mcp diff --config {}` before exporting",
+                config_dir.join("diff").display()
+            )
+        })?;
+        verify_diff_run_binding(config_dir, &record)?;
+        std::fs::create_dir_all(dest.parent().expect("has parent")).map_err(|e| format!("{e}"))?;
+        std::fs::copy(&diff_run, &dest).map_err(|e| format!("cannot copy the diff run: {e}"))?;
+        Ok(true)
+    } else {
+        remove_tree_strict(&dest)?;
+        Ok(false)
+    }
 }
 
 /// Copy the verified project (everything except the generated results).
@@ -507,14 +701,26 @@ fi
 # check exits non-zero when a gate fails; the comparison below decides
 # whether that reproduces the bundle, so its status is not fatal here.
 "$PDD" --config "$HERE/project" check --all --json > "$HERE/replay-report.json" || true
-python3 "$HERE/compare.py" "$HERE/replay-report.json" "$HERE/receipt.json"
+# Both checks always run: a gate mismatch must not skip the differential
+# check. Collect both results; exit nonzero if either fails.
+STATUS=0
+python3 "$HERE/compare.py" "$HERE/replay-report.json" "$HERE/receipt.json" || STATUS=1
 # Differential evidence (fva diff): re-run the corpus against both
 # targets and compare every case outcome with the bundled run.
 if [ -f "$HERE/diff/diff-run.json" ]; then
   MCP=${FVA_MCP_BIN:-fva-mcp}
-  "$MCP" diff --config "$HERE/project/diff" --json > "$HERE/replay-diff.json" || true
-  python3 "$HERE/compare.py" --diff "$HERE/replay-diff.json" "$HERE/diff/diff-run.json"
+  DIFF_RUN_STATUS=0
+  "$MCP" diff --config "$HERE/project/diff" --json > "$HERE/replay-diff.json" || DIFF_RUN_STATUS=$?
+  if [ "$DIFF_RUN_STATUS" -ne 0 ] && [ "$DIFF_RUN_STATUS" -ne 1 ]; then
+    # Exit codes 0/1 can carry a valid run record (1 = diverged or
+    # oracle-failed cases); anything else means no record was produced.
+    echo "replay: differential replay could not run (fva-mcp diff exited $DIFF_RUN_STATUS)" >&2
+    STATUS=1
+  else
+    python3 "$HERE/compare.py" --diff "$HERE/replay-diff.json" "$HERE/diff/diff-run.json" || STATUS=1
+  fi
 fi
+exit $STATUS
 "#;
     std::fs::write(out_dir.join("replay.sh"), sh)
         .map_err(|e| format!("cannot write replay.sh: {e}"))?;
@@ -531,17 +737,38 @@ import sys
 if sys.argv[1] == "--diff":
     # Differential runs: every case must reproduce the same outcome
     # under the same locked normalisers.
-    got = json.load(open(sys.argv[2]))
+    try:
+        got = json.load(open(sys.argv[2]))
+    except Exception as e:
+        # No valid report: the runner was missing or refused (e.g.
+        # unlocked normalisers). That is "could not run", not a traceback
+        # and never a pass. (Status 1 with a valid record still compares.)
+        print(f"replay: differential replay could not run (no valid report from fva-mcp diff: {e})")
+        sys.exit(1)
+    if not isinstance(got, dict) or not isinstance(got.get("cases"), list):
+        print("replay: differential replay could not run (report has no cases)")
+        sys.exit(1)
     want = json.load(open(sys.argv[3]))
-    outcomes = lambda r: {c["case_id"]: c["result"]["differential"]["outcome"] for c in r.get("cases", [])}
+    def outcomes(r):
+        out = {}
+        for c in r.get("cases", []):
+            try:
+                out[c["case_id"]] = c["result"]["differential"]["outcome"]
+            except Exception:
+                out[c.get("case_id", "?")] = "invalid"
+        return out
     g, w = outcomes(got), outcomes(want)
     bad = [f"{k}: bundle says {v}, replay says {g.get(k, 'missing')}" for k, v in sorted(w.items()) if g.get(k) != v]
+    # A case that appears only in replay was never recorded in the
+    # bundle: an unrecorded failure even when every recorded case matches.
+    for k in sorted(set(g) - set(w)):
+        bad.append(f"{k}: replay produced a case not in the bundle (unrecorded case)")
     if got.get("normalisers_sha256") != want.get("normalisers_sha256"):
         bad.append("normalisers differ from the bundled run")
     for line in bad:
         print("MISMATCH diff", line)
     if bad:
-        print(f"replay: {len(bad)} of {len(w)} differential cases not reproduced")
+        print(f"replay: {len(bad)} differential mismatch(es) (bundle {len(w)} cases, replay {len(g)} cases)")
         sys.exit(1)
     print(f"replay: all {len(w)} differential cases reproduced")
     sys.exit(0)
@@ -693,6 +920,215 @@ mod tests {
         std::env::remove_var("FVA_APPROVAL_SECRET");
         assert!(core.issue_token("lock", "t").is_err());
         assert!(core.require_approval("x|1", "lock", "t").is_err());
+    }
+
+    /// Write bundle scripts + a minimal bundle, run `sh replay.sh` with a
+    /// fake open-pdd (gate status as given) and the given MCP binary.
+    fn run_replay_script(
+        gate_status: &str,
+        mcp_bin: &str,
+        bundle_outcome: &str,
+    ) -> (i32, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        std::fs::write(
+            p.join("receipt.json"),
+            r#"{"run":{"gates":[{"gate":"verify","status":"pass"}],"verus_version":"1.0"}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(p.join("diff")).unwrap();
+        let record = format!(
+            r#"{{"normalisers_sha256":"n1","cases":[{{"case_id":"A","result":{{"differential":{{"outcome":"{bundle_outcome}"}}}}}}]}}"#
+        );
+        std::fs::write(p.join("diff/diff-run.json"), record).unwrap();
+        let pdd = p.join("fake-pdd");
+        std::fs::write(
+            &pdd,
+            format!(
+                "#!/bin/sh\necho '{{\"gates\":[{{\"gate\":\"verify\",\"status\":\"{gate_status}\",\"data\":{{\"verus_version\":\"1.0\"}}}}]}}'\n"
+            ),
+        )
+        .unwrap();
+        write_replay_scripts(p).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&pdd, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let out = Command::new("sh")
+            .arg("replay.sh")
+            .current_dir(p)
+            .env("OPEN_PDD_BIN", &pdd)
+            .env("FVA_MCP_BIN", mcp_bin)
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    fn fake_mcp(dir: &tempfile::TempDir, body: &str) -> PathBuf {
+        let mcp = dir.path().join("fake-mcp");
+        std::fs::write(&mcp, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&mcp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        mcp
+    }
+
+    #[test]
+    fn replay_runs_diff_check_even_when_the_gate_verdict_differs() {
+        // Gate says fail, bundle receipt says pass (mismatch -> the gate
+        // comparison fails), but the differential check must still run
+        // and its reproduced line must appear; overall exit nonzero.
+        let dir = tempfile::tempdir().unwrap();
+        let mcp = fake_mcp(
+            &dir,
+            "#!/bin/sh\necho '{\"normalisers_sha256\":\"n1\",\"cases\":[{\"case_id\":\"A\",\"result\":{\"differential\":{\"outcome\":\"equal\"}}}]}'\n",
+        );
+        let (code, out, err) = run_replay_script("fail", mcp.to_str().unwrap(), "equal");
+        assert!(
+            out.contains("all 1 differential cases reproduced"),
+            "diff check must run despite gate mismatch: {out} {err}"
+        );
+        assert_ne!(code, 0, "{out} {err}");
+    }
+
+    #[test]
+    fn replay_reports_missing_differential_runner_without_a_traceback() {
+        let (code, out, err) = run_replay_script("pass", "/nonexistent/fva-mcp", "equal");
+        let both = format!("{out}{err}");
+        assert!(both.contains("differential replay could not run"), "{both}");
+        assert!(!both.contains("Traceback"), "{both}");
+        assert_ne!(code, 0, "{both}");
+    }
+
+    #[test]
+    fn replay_rejects_cases_that_appear_only_in_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let mcp = fake_mcp(
+            &dir,
+            "#!/bin/sh\necho '{\"normalisers_sha256\":\"n1\",\"cases\":[{\"case_id\":\"A\",\"result\":{\"differential\":{\"outcome\":\"equal\"}}},{\"case_id\":\"B\",\"result\":{\"differential\":{\"outcome\":\"equal\"}}}]}'\n",
+        );
+        let (code, out, err) = run_replay_script("pass", mcp.to_str().unwrap(), "equal");
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(out.contains("B"), "{out} {err}");
+    }
+
+    #[test]
+    fn replay_compares_a_valid_record_from_a_status_1_diff_exit() {
+        // fva-mcp diff exits 1 when cases diverge; a valid record for a
+        // reproduced divergence still compares equal to the bundle.
+        let dir = tempfile::tempdir().unwrap();
+        let mcp = fake_mcp(
+            &dir,
+            "#!/bin/sh\necho '{\"normalisers_sha256\":\"n1\",\"cases\":[{\"case_id\":\"A\",\"result\":{\"differential\":{\"outcome\":\"diverged\"}}}]}'\nexit 1\n",
+        );
+        let (code, out, err) = run_replay_script("pass", mcp.to_str().unwrap(), "diverged");
+        assert_eq!(code, 0, "{out} {err}");
+        assert!(out.contains("all 1 differential cases reproduced"), "{out}");
+    }
+
+    #[test]
+    fn bound_token_round_trips_and_commits_to_its_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_with_secret(dir.path());
+        let token = core
+            .issue_token_bound("lock-normalisers", "diff", "abc123")
+            .unwrap();
+        core.require_approval_bound(&token, "lock-normalisers", "diff", "abc123")
+            .unwrap();
+        // Same token, different presented digest: refused.
+        let err = core
+            .require_approval_bound(&token, "lock-normalisers", "diff", "different")
+            .unwrap_err();
+        assert!(err.contains("digest"), "{err}");
+        // A bound token is not a legacy token, and vice versa.
+        assert!(core
+            .require_approval(&token, "lock-normalisers", "diff")
+            .is_err());
+        let legacy = core.issue_token("lock-normalisers", "diff").unwrap();
+        assert!(core
+            .require_approval_bound(&legacy, "lock-normalisers", "diff", "abc123")
+            .is_err());
+        // Legacy tokens still work for the legacy actions.
+        core.require_approval(&legacy, "lock-normalisers", "diff")
+            .unwrap();
+    }
+
+    fn minimal_project_with_diff() -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let diff = d.path().join("diff");
+        std::fs::create_dir_all(diff.join("corpus")).unwrap();
+        std::fs::create_dir_all(diff.join("results")).unwrap();
+        std::fs::write(diff.join("corpus/c1.json"), r#"{"id":"C1"}"#).unwrap();
+        std::fs::write(
+            diff.join("diff.json"),
+            r#"{"oracle":{"name":"legacy","command":["true"]},"candidate":{"name":"port","command":["true"]}}"#,
+        )
+        .unwrap();
+        std::fs::write(diff.join("normalisers.json"), "{}").unwrap();
+        d
+    }
+
+    fn record_for_current_snapshot(config_dir: &Path) -> Value {
+        let setup = crate::diff::DiffSetup::load(&config_dir.join("diff")).unwrap();
+        serde_json::json!({
+            "normalisers_sha256": setup.normalisers_sha256,
+            "config_sha256": setup.config_sha256(),
+            "corpus_sha256": setup.corpus_sha256(),
+            "case_ids": ["C1"],
+            "cases": [{"case_id": "C1", "case_sha256": crate::diff::DiffSetup::case_sha256(&setup.cases[0])}]
+        })
+    }
+
+    #[test]
+    fn sync_diff_run_copies_a_same_snapshot_record_and_removes_stale_ones() {
+        let config = minimal_project_with_diff();
+        let out = tempfile::tempdir().unwrap();
+        // No record in the source, stale record in the destination:
+        // removed before sealing (item 1), not copied.
+        std::fs::create_dir_all(out.path().join("diff")).unwrap();
+        std::fs::write(out.path().join("diff/diff-run.json"), "{}").unwrap();
+        assert!(!sync_diff_run(config.path(), out.path()).unwrap());
+        assert!(!out.path().join("diff/diff-run.json").exists());
+        // Same-snapshot record: verified and copied.
+        let record = record_for_current_snapshot(config.path());
+        std::fs::write(
+            config.path().join("diff/results/diff-run.json"),
+            serde_json::to_string(&record).unwrap(),
+        )
+        .unwrap();
+        assert!(sync_diff_run(config.path(), out.path()).unwrap());
+        assert!(out.path().join("diff/diff-run.json").is_file());
+        // Normalisers edited after the run (the V1-run/V2-lock case):
+        // refused with a rerun instruction, nothing silently sealed.
+        std::fs::write(
+            config.path().join("diff/normalisers.json"),
+            r#"{"stdout":[]}"#,
+        )
+        .unwrap();
+        let err = sync_diff_run(config.path(), out.path()).unwrap_err();
+        assert!(err.contains("rerun"), "{err}");
+        assert!(
+            err.contains("does not describe the current diff snapshot"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn remove_tree_strict_tolerates_missing_and_removes_files_and_dirs() {
+        let d = tempfile::tempdir().unwrap();
+        remove_tree_strict(&d.path().join("nope")).unwrap();
+        std::fs::write(d.path().join("f.txt"), "x").unwrap();
+        remove_tree_strict(&d.path().join("f.txt")).unwrap();
+        std::fs::create_dir_all(d.path().join("tree/sub")).unwrap();
+        remove_tree_strict(&d.path().join("tree")).unwrap();
+        assert!(!d.path().join("tree").exists());
     }
 
     #[test]

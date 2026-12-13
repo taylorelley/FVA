@@ -12,9 +12,28 @@
  * compliance views; reviewed exceptions appear in the assumption register).
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SupplyChainReport } from "./assurance.js";
+
+/** Files that determine the dependency set a review ran against. */
+const DEPENDENCY_FILES = ["Cargo.lock", "Cargo.toml", "deny.toml"];
+
+/** Fingerprint of a project's dependency-defining files, so a report can
+ *  be bound to the project (or bundle copy) it was produced for. Missing
+ *  files contribute a fixed marker, keeping the fingerprint stable. */
+export function dependencyFingerprint(projectDir: string): string {
+  const h = createHash("sha256");
+  for (const f of DEPENDENCY_FILES) {
+    const p = join(projectDir, f);
+    h.update(f);
+    h.update("\0");
+    h.update(existsSync(p) ? readFileSync(p) : Buffer.from("<missing>"));
+    h.update("\0");
+  }
+  return h.digest("hex");
+}
 
 export type Finding = SupplyChainReport["findings"][number];
 
@@ -140,7 +159,11 @@ export function supplyChainReview(projectDir: string, root: string): SupplyChain
     tools.push({ tool: "cargo-vet", ran: false, detail: vet.detail });
   }
 
-  const report: SupplyChainReport = { tools, findings: applyExceptions(findings, readExceptions(projectDir)) };
+  const report: SupplyChainReport = {
+    tools,
+    findings: applyExceptions(findings, readExceptions(projectDir)),
+    dependencyFingerprint: dependencyFingerprint(projectDir),
+  };
   const out = join(root, ".fva", "supply-chain.json");
   mkdirSync(join(out, ".."), { recursive: true });
   writeFileSync(out, JSON.stringify(report, null, 2) + "\n");

@@ -49,6 +49,7 @@ fn mcp(dir: &Path, args: &[&str]) -> std::process::Output {
 }
 
 fn lock(dir: &Path) {
+    // The token is minted bound to the reviewed normalisers digest.
     let tok = mcp(
         dir,
         &[
@@ -57,6 +58,8 @@ fn lock(dir: &Path) {
             "lock-normalisers",
             "--target",
             "diff",
+            "--digest-of",
+            "diff/normalisers.json",
         ],
     );
     let tok = String::from_utf8(tok.stdout).unwrap();
@@ -91,6 +94,19 @@ fn planted_divergence_is_caught_and_results_are_schema_valid() {
         .as_str()
         .unwrap()
         .starts_with("fva-diff:DIFF-"));
+    // Binding fields let an exporter verify the record describes the
+    // current snapshot (normaliser digest + corpus/case identity).
+    assert_eq!(run["normalisers_sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(run["corpus_sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(run["config_sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(run["case_ids"].as_array().unwrap().len(), 6);
+    for c in run["cases"].as_array().unwrap() {
+        assert_eq!(c["case_sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(
+            c["result"]["differential"]["normalisers_sha256"],
+            run["normalisers_sha256"]
+        );
+    }
     for c in run["cases"].as_array().unwrap() {
         fva_schema::validate(&c["result"]).unwrap();
         let outcome = c["result"]["differential"]["outcome"].as_str().unwrap();
@@ -142,6 +158,45 @@ fn planted_divergence_is_caught_and_results_are_schema_valid() {
     let out = mcp(&dir, &["diff", "--config", "diff"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("fresh approval"));
+}
+
+#[test]
+fn lock_token_stays_bound_to_the_reviewed_normalisers_digest() {
+    let (_tmp, dir) = example();
+    // Mint bound to the digest as reviewed, then edit the normalisers.
+    let tok = mcp(
+        &dir,
+        &[
+            "issue-token",
+            "--action",
+            "lock-normalisers",
+            "--target",
+            "diff",
+            "--digest-of",
+            "diff/normalisers.json",
+        ],
+    );
+    let tok = String::from_utf8(tok.stdout).unwrap();
+    let norm = dir.join("diff/normalisers.json");
+    let changed = std::fs::read_to_string(&norm)
+        .unwrap()
+        .replace("\"digits\": 4", "\"digits\": 1");
+    std::fs::write(&norm, changed).unwrap();
+    // The reviewed-digest token must not lock the edited file.
+    let out = mcp(
+        &dir,
+        &["diff-lock", "--config", "diff", "--token", tok.trim()],
+    );
+    assert!(!out.status.success(), "stale-digest token must be refused");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("digest"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!dir.join("diff/normalisers.lock").exists());
+    // A fresh reviewed digest locks fine.
+    lock(&dir);
+    assert!(dir.join("diff/normalisers.lock").is_file());
 }
 
 #[test]

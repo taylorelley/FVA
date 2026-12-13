@@ -11,7 +11,7 @@ import { loadConfig, DEFAULT_CONFIG } from "./config.js";
 import { CliGate, LedgerGate } from "./gates.js";
 import { Ledger } from "./ledger.js";
 import { setupModel, setupFauxModel } from "./model.js";
-import { proveProject } from "./loop.js";
+import { proveProject, type IdentifiedModel } from "./loop.js";
 import { prCheckMain } from "./prcheck.js";
 import {
   Depth,
@@ -29,6 +29,8 @@ import { emitIntentDrafts } from "./intent.js";
 import { supplyChainReview } from "./supplychain.js";
 import {
   buildGsn,
+  claimApprovalEvidence,
+  evidenceFingerprint,
   gsnSvg,
   loadContext,
   loadProfile,
@@ -134,6 +136,12 @@ async function main(): Promise<void> {
       const model = flags["model-stub"]
         ? setupFauxModel(readStub(String(flags["model-stub"])))
         : setupModel(config.model);
+      // Carry the producing instance's identity on the model itself, so
+      // repairs are never attributed to the configured endpoint when a
+      // recorded stub produced them (and vice versa).
+      (model as typeof model & IdentifiedModel).identity = flags["model-stub"]
+        ? { model: "faux-stub", endpoint: "recorded stub (no endpoint)" }
+        : { model: config.model.model, endpoint: config.model.baseUrl };
       // Interactive when a TTY decides approvals live; otherwise the
       // ledger records requests and defaults to No (resumable with
       // `fva approve`).
@@ -351,13 +359,34 @@ async function main(): Promise<void> {
         const ledger = new Ledger(root, root);
         const prior = typeof flags.approval === "string" ? flags.approval : null;
         const priorReq = prior ? ledger.approvals.find((a) => a.id === prior) : undefined;
+        // Each request is bound to the evidence fingerprint it covers:
+        // a decision for bundle A must not record approval on bundle B.
+        // Unchanged evidence may reuse the request; changed evidence
+        // requires a fresh decision.
+        const currentFp = evidenceFingerprint(Object.fromEntries(claimApprovalEvidence(ctx, claim).map((e) => [e.path, e.sha256])));
+        const bound = priorReq?.detail.match(/evidence-sha256:([0-9a-f]{64})/)?.[1];
+        const freshRequest = (why: string) => {
+          const req = ledger.requestApproval("approve_claim", `${claim}: approve on current evidence in ${bundle} (by ${by}) evidence-sha256:${currentFp}`);
+          console.log(`${claim}: ${why} (default no). Decide with 'fva approve ${req.id} --yes', then re-run with --approval ${req.id}`);
+        };
         if (!priorReq || priorReq.action !== "approve_claim" || !priorReq.detail.startsWith(`${claim}:`) || ledger.approvalDecision(priorReq.id) !== "yes") {
-          const req = ledger.requestApproval("approve_claim", `${claim}: approve on current evidence in ${bundle} (by ${by})`);
-          console.log(`${claim}: not approved yet (default no). Decide with 'fva approve ${req.id} --yes', then re-run with --approval ${req.id}`);
+          freshRequest("not approved yet");
           return;
         }
-        const a = recordClaimApproval(root, ctx, claim, by);
-        console.log(`${claim}: approved by ${a.approved_by} on ${Object.keys(a.evidence).join(", ")}`);
+        if (bound !== currentFp) {
+          freshRequest("evidence changed since that decision; a fresh decision is required");
+          return;
+        }
+        try {
+          const a = recordClaimApproval(root, ctx, claim, by, { expectedEvidenceFingerprint: currentFp });
+          console.log(`${claim}: approved by ${a.approved_by} on ${Object.keys(a.evidence).join(", ")}`);
+        } catch (e) {
+          if (e instanceof Error && /evidence changed/.test(e.message)) {
+            freshRequest("evidence changed since that decision; a fresh decision is required");
+            return;
+          }
+          throw e;
+        }
         return;
       }
       throw new Error("assurance needs matrix, gsn or approve");

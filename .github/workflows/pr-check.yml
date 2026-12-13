@@ -20,6 +20,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - name: Build @fva/harness
+        run: |
+          npm ci
+          npm run build --workspace @fva/harness
       - name: Install pinned tools
         run: FVA_TOOLS_QUICK=1 FVA_TOOLS_FULL=1 bash scripts/install-tools.sh
       - name: Build open-pdd and fva-mcp

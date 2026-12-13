@@ -1,10 +1,11 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DiffRun, normaliserLockProblems, queueDivergences, triageDivergence } from "../src/diff.js";
+import { DiffRun, normaliserLockProblems, queueDivergences, runDiff, triageDivergence } from "../src/diff.js";
 import { readCandidates } from "../src/review.js";
+import { parseEvaSummary, writeAssessArtifacts } from "../src/assess.js";
 
 function run(): DiffRun {
   const mk = (id: string, outcome: "equal" | "diverged" | "oracle-failed") => ({
@@ -56,6 +57,67 @@ describe("fva diff harness (issue #2)", () => {
       JSON.stringify([{ id: "CAND-001", origin: "eva", statement: "x", evidence: "e", falsified: false }]),
     );
     expect(() => triageDivergence(root, "CAND-001", "port-bug")).toThrow(/not a divergence/);
+  });
+
+  it("runDiff parses a record larger than the default subprocess buffer, exit 1", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fva-diff-big-"));
+    const big = "x".repeat(1_200_000);
+    const script = join(dir, "fake-mcp");
+    writeFileSync(
+      script,
+      `#!/usr/bin/env node\nconst run={run_id:"BIG",normalisers_sha256:"h",summary:{equal:0,diverged:1,oracle_failed:0},cases:[{case_id:"big",result:{verdict:"failed",counterexample:{input:${JSON.stringify(big)},trace:"t"},differential:{outcome:"diverged",replay:"r"},coverage:{summary:"s"}}}]}\nprocess.stdout.write(JSON.stringify(run),()=>process.exit(1));\n`,
+    );
+    chmodSync(script, 0o755);
+    const got = runDiff(script, dir);
+    expect(got.cases[0].result.counterexample?.input).toHaveLength(1_200_000);
+  });
+
+  it("case bs is not dropped just because tabs@h is queued (exact identity dedup)", () => {
+    const root = mkdtempSync(join(tmpdir(), "fva-diff-"));
+    const r1 = run();
+    r1.normalisers_sha256 = "h";
+    queueDivergences(root, r1); // queues tabs@h and gone@h
+    const mk = (id: string) => ({
+      case_id: id,
+      requirement: "REQ-1",
+      result: {
+        verdict: "failed",
+        coverage: { summary: "diverged" },
+        differential: { outcome: "diverged" as const, replay: `fva-mcp diff --config d --case ${id}` },
+        counterexample: { input: id, trace: "trace" },
+      },
+    });
+    const r2: DiffRun = { ...run(), normalisers_sha256: "h", cases: [mk("bs")] };
+    expect(queueDivergences(root, r2).map((c) => c.caseId)).toEqual(["bs"]);
+    // An exact repeat (same case, same normalisers) is still suppressed.
+    expect(queueDivergences(root, r2)).toEqual([]);
+    expect(queueDivergences(root, { ...run(), normalisers_sha256: "h", cases: [mk("tabs")] })).toEqual([]);
+  });
+
+  it("changing a fix-legacy decision clears the change-request link but keeps the file", () => {
+    const root = mkdtempSync(join(tmpdir(), "fva-diff-"));
+    const [div] = queueDivergences(root, run());
+    const fixed = triageDivergence(root, div.id, "fix-legacy", "legacy bug");
+    const crPath = join(root, "docs", "change-requests", `${fixed.changeRequest}.md`);
+    expect(existsSync(crPath)).toBe(true);
+    const changed = triageDivergence(root, div.id, "port-bug");
+    expect(changed.decision).toBe("port-bug");
+    expect(changed.changeRequest).toBeUndefined();
+    expect(existsSync(crPath)).toBe(true);
+  });
+
+  it("writing assessment results preserves differential candidates, decisions and CR links", () => {
+    const root = mkdtempSync(join(tmpdir(), "fva-diff-"));
+    const [div] = queueDivergences(root, run());
+    const fixed = triageDivergence(root, div.id, "fix-legacy", "legacy miscounts");
+    const summary = parseEvaSummary("[eva:summary]\n  len ∈ {{ NULL ; [0..255] }}\n", "foo", "src");
+    writeAssessArtifacts(root, [summary], { generatedAt: new Date().toISOString(), depth: "quick", target: "t", rows: [], notes: [] });
+    const all = readCandidates(root);
+    const kept = all.find((c) => c.id === div.id);
+    expect(kept?.origin).toBe("diff");
+    expect(kept?.decision).toBe("fix-legacy");
+    expect(kept?.changeRequest).toBe(fixed.changeRequest);
+    expect(all.some((c) => c.origin === "eva")).toBe(true);
   });
 
   it("PR rule: unlocked or changed normalisers fail until re-approved", () => {

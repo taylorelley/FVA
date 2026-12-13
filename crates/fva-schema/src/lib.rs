@@ -48,6 +48,30 @@ pub fn validate(value: &serde_json::Value) -> Result<(), Vec<String>> {
     {
         errors.push("verdict 'failed' requires a counterexample".to_string());
     }
+    // The (verdict, differential.outcome) pairing is likewise a cross-field
+    // rule typify cannot express; enforce it here (like the counterexample
+    // rule above) rather than in the JSON schema, whose generated types
+    // would drift. Results without a differential object are unaffected.
+    if let Some(outcome) = value
+        .get("differential")
+        .and_then(|d| d.get("outcome"))
+        .and_then(|o| o.as_str())
+    {
+        let verdict = value.get("verdict").and_then(|v| v.as_str()).unwrap_or("?");
+        let want = match outcome {
+            "equal" => Some("proved"),
+            "diverged" => Some("failed"),
+            "oracle-failed" => Some("unknown"),
+            _ => None,
+        };
+        if let Some(want) = want {
+            if verdict != want {
+                errors.push(format!(
+                    "differential outcome '{outcome}' requires verdict '{want}', got '{verdict}'"
+                ));
+            }
+        }
+    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -90,6 +114,39 @@ mod tests {
     fn unknown_and_timeout_validate() {
         assert!(validate(&base("unknown")).is_ok());
         assert!(validate(&base("timeout")).is_ok());
+    }
+
+    fn with_differential(verdict: &str, outcome: &str) -> serde_json::Value {
+        let mut v = base(verdict);
+        if verdict == "failed" {
+            v["counterexample"] = json!({"input": "differs"});
+        }
+        v["differential"] = json!({
+            "case_id": "C1",
+            "outcome": outcome,
+            "evidence_label": "tested",
+            "oracle": "legacy",
+            "candidate": "port",
+            "normalisers_sha256": "abc",
+            "replay": "fva-mcp diff --config diff --case C1"
+        });
+        v
+    }
+
+    #[test]
+    fn differential_outcome_must_pair_with_verdict() {
+        // The three valid pairs.
+        assert!(validate(&with_differential("proved", "equal")).is_ok());
+        assert!(validate(&with_differential("failed", "diverged")).is_ok());
+        assert!(validate(&with_differential("unknown", "oracle-failed")).is_ok());
+        // Mismatched pairs are rejected (the CodeRabbit finding).
+        assert!(validate(&with_differential("proved", "oracle-failed")).is_err());
+        assert!(validate(&with_differential("proved", "diverged")).is_err());
+        assert!(validate(&with_differential("failed", "equal")).is_err());
+        assert!(validate(&with_differential("unknown", "equal")).is_err());
+        assert!(validate(&with_differential("timeout", "equal")).is_err());
+        // No differential object: still valid (existing behaviour).
+        assert!(validate(&base("proved")).is_ok());
     }
 
     #[test]

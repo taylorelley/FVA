@@ -74,34 +74,63 @@ function idMapPath(root: string): string {
   return join(root, ".fva", "assess", "intent-ids.json");
 }
 
-/** Stable candidate -> requirement ID assignment across regenerations. */
+/** Identity a requirement ID is keyed by: origin + entry point + statement.
+ *  Queue IDs (CAND-001...) restart on every assessment, so keying by them
+ *  would hand a vanished candidate's requirement ID to whichever candidate
+ *  happens to be renumbered into its slot. */
+function stableKey(c: Candidate, entry: string): string {
+  return `${c.origin}|${entry}|${c.statement}`;
+}
+
+/** Stable candidate -> requirement ID assignment across regenerations.
+ *  The persisted map is keyed by stableKey; the returned map is keyed by
+ *  this run's candidate IDs for rendering. Legacy maps keyed by candidate
+ *  ID are migrated for candidates still present (their IDs stay reserved
+ *  either way, so an ID is never reused for a different statement). */
 function assignIds(root: string, groups: Map<string, Candidate[]>): IdMap {
   const p = idMapPath(root);
-  const map: IdMap = existsSync(p) ? (JSON.parse(readFileSync(p, "utf-8")) as IdMap) : {};
-  const used = new Set(Object.values(map));
+  const persisted: IdMap = existsSync(p) ? (JSON.parse(readFileSync(p, "utf-8")) as IdMap) : {};
+  const used = new Set(Object.values(persisted));
+  const out: IdMap = {};
   for (const [entry, cands] of groups) {
     const prefix = idPrefix(entry);
     let n = 0;
+    const assignedKeys = new Set<string>();
     for (const c of cands) {
-      if (map[c.id]) continue;
-      let id: string;
-      do {
-        n++;
-        id = `${prefix}-${String(n).padStart(2, "0")}`;
-      } while (used.has(id));
-      used.add(id);
-      map[c.id] = id;
+      // Identical statements are distinct candidates: suffix repeat keys
+      // so each still gets its own requirement ID.
+      let key = stableKey(c, entry);
+      for (let suffix = 2; assignedKeys.has(key); suffix++) key = `${stableKey(c, entry)}#${suffix}`;
+      assignedKeys.add(key);
+      let id = persisted[key];
+      if (!id && persisted[c.id]) {
+        // Consume the legacy entry: copy it to the identity key and drop
+        // the candidate-id key, so a later candidate renumbered into
+        // this slot cannot inherit a different statement's ID.
+        id = persisted[c.id];
+        persisted[key] = id;
+        delete persisted[c.id];
+      }
+      if (!id) {
+        do {
+          n++;
+          id = `${prefix}-${String(n).padStart(2, "0")}`;
+        } while (used.has(id));
+        used.add(id);
+        persisted[key] = id;
+      }
+      out[c.id] = id;
     }
   }
   mkdirSync(join(p, ".."), { recursive: true });
-  writeFileSync(p, JSON.stringify(map, null, 2) + "\n");
-  return map;
+  writeFileSync(p, JSON.stringify(persisted, null, 2) + "\n");
+  return out;
 }
 
 function reviewState(c: Candidate): string {
+  if (c.falsified) return "falsified by fuzzing: shown for the record; do not promote";
   if (c.decision === "promoted") return "promoted by review: ready to become a spec proposal (still a draft until R1/R2 sign the spec)";
   if (c.decision === "suspicious") return "marked suspicious: a potential legacy defect, not a requirement until resolved";
-  if (c.falsified) return "falsified by fuzzing: shown for the record; do not promote";
   return "candidate: awaiting review (`fva review " + c.id + " --promote|--reject`)";
 }
 

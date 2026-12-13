@@ -19,7 +19,9 @@
  *        unsigned forms, char, signed/unsigned char, int8_t..uint64_t,
  *        size_t, ssize_t);
  *      `const char *s` (not followed by size_t): a NUL-terminated string;
- *      `[const] T *p, size_t n` (T an integer type): a (ptr, len) buffer;
+ *      `[const] T *p, size_t n` (T an integer type): a (ptr, len) buffer
+ *        (non-const is write-only: the safe API gets `&mut [MaybeUninit<_>]`, so
+ *        possibly-uninitialised C output buffers are never read as initialised);
  *      `T *p` (non-const integer T, no length): an out-parameter, written
  *        only on success and never read;
  *      `const T *p` (integer T, no length): one input value, read once;
@@ -34,7 +36,7 @@
  *        `--free <fn>` (one handle parameter; NULL is a no-op);
  *      `struct tag *` / `name *`: a constructor returning NULL on error.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 /** A declaration outside the supported subset, or a malformed header. */
@@ -181,10 +183,14 @@ function preprocess(file: string, src: string): string {
   const lines = stripComments(src).replace(/\\\n/g, " ").split("\n");
   const out: string[] = [];
   // Stack of open conditionals: "guard" (kept) or "cplusplus" (skipped).
-  const stack: ("guard" | "cplusplus")[] = [];
+  // `wrapper` marks the outermost skipped __cplusplus conditional: an
+  // #else/#elif at that depth makes the C branch active for C, so dropping
+  // it would silently omit declarations C can see. Nested conditionals
+  // inside the skipped region stay skipped wholesale.
+  const stack: { kind: "guard" | "cplusplus"; wrapper: boolean }[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
-    const skipping = stack.includes("cplusplus");
+    const skipping = stack.some((s) => s.kind === "cplusplus");
     if (!line.startsWith("#")) {
       if (!skipping) out.push(lines[i]);
       continue;
@@ -195,19 +201,28 @@ function preprocess(file: string, src: string): string {
       if (!stack.length) fail(file, line, "#endif without a matching conditional");
       stack.pop();
     } else if (word === "ifdef" && /^ifdef\s+__cplusplus$/.test(d)) {
-      stack.push("cplusplus");
+      stack.push({ kind: "cplusplus", wrapper: !skipping });
     } else if (/^if\s+defined\s*\(\s*__cplusplus\s*\)$/.test(d)) {
-      stack.push("cplusplus");
+      stack.push({ kind: "cplusplus", wrapper: !skipping });
     } else if (skipping) {
       // Inside a C++-only block everything is skipped, nested conditionals included.
-      if (word === "if" || word === "ifdef" || word === "ifndef") stack.push("cplusplus");
+      if ((word === "else" || word === "elif") && stack[stack.length - 1].wrapper) {
+        fail(
+          file,
+          line,
+          `#${word} at the #ifdef __cplusplus wrapper: the alternate branch is the active C branch and must not be silently dropped; ` +
+            "restructure the header so C declarations are unconditional",
+        );
+      }
+      if (word === "if" || word === "ifdef" || word === "ifndef") stack.push({ kind: "cplusplus", wrapper: false });
     } else if (word === "ifndef") {
-      const name = d.split(/\s+/)[1] ?? "";
+      const name = d.match(/^ifndef\s+([A-Za-z_]\w*)\s*$/)?.[1];
       const next = (lines[i + 1] ?? "").trim();
-      if (!new RegExp(`^#\\s*define\\s+${name}\\s*$`).test(next)) {
+      const defined = next.match(/^#\s*define\s+([A-Za-z_]\w*)\s*$/)?.[1];
+      if (!name || defined !== name) {
         fail(file, line, "only include guards (#ifndef X followed by #define X) are supported; conditional compilation is not evaluated");
       }
-      stack.push("guard");
+      stack.push({ kind: "guard", wrapper: false });
       i++;
     } else if (word === "include" || (word === "pragma" && /^pragma\s+once$/.test(d))) {
       // Includes are not followed: types must be in the subset by name.
@@ -460,7 +475,7 @@ export function classify(h: ParsedHeader, opts: ShimOptions = {}): ShimFunction[
       if (r.isConst) fail(h.file, f.decl, "a constructor must return a non-const handle");
       if (outs.length) fail(h.file, f.decl, "a constructor with out-parameters is outside the subset");
       kind = "constructor";
-    } else if (r.base.c === "int" && !value.has(f.name)) {
+    } else if (r.base.kind === "int" && r.base.info.rust === "c_int" && !value.has(f.name)) {
       kind = "status";
     } else {
       if (hasPointer) {
@@ -534,7 +549,10 @@ function safeSig(f: ShimFunction): { params: string[]; ret: string } {
         params.push(`${n}: &[u8]`);
         break;
       case "buffer":
-        params.push(`${n}: ${r.mut ? "&mut " : "&"}[${safeElem(r)}]`);
+        // A mutable C buffer may be uninitialised on entry (write-only
+        // output): expose MaybeUninit so safe code never reads it as
+        // initialised. Const buffers stay initialised slices.
+        params.push(`${n}: ${r.mut ? `&mut [core::mem::MaybeUninit<${safeElem(r)}>]` : `&[${safeElem(r)}]`}`);
         break;
       case "in":
         params.push(`${n}: ${r.elem.rust}`);
@@ -574,6 +592,19 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
     throw new ShimError(`module name \`${module}\` must match [a-z][a-z0-9_]* (it names the crate and the build switches)`);
   }
   const fns = classify(h, opts);
+  // Distinct opaque tags must not collapse onto one safe-module struct name
+  // (io_state vs io__state both camel-case to IoState): reject before any
+  // file is written rather than emitting duplicate/conflicting definitions.
+  const camelSeen = new Map<string, string>();
+  for (const o of h.opaques) {
+    const c = camel(o.tag);
+    const prev = camelSeen.get(c);
+    if (prev !== undefined && prev !== o.tag) {
+      throw new ShimError(`${h.file}: opaque types \`struct ${prev}\` and \`struct ${o.tag}\` both map to \`safe::${c}\`; rename one tag`);
+    }
+    camelSeen.set(c, o.tag);
+    if (c === "Errno") throw new ShimError(`${h.file}: opaque type \`struct ${o.tag}\` maps to \`safe::Errno\`, which the shim reserves`);
+  }
   const header = basename(h.file);
   const crate = `fva_shim_${module}`;
   const pkg = `fva-shim-${module}`;
@@ -611,8 +642,18 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
     "// C names are kept verbatim.",
     "#![allow(non_camel_case_types, non_snake_case)]",
     "",
-    '#[cfg(not(target_os = "linux"))]',
-    'compile_error!("the error codes in this shim are Linux errno values; check them before building for another target");',
+    "#[cfg(not(all(",
+    '    target_os = "linux",',
+    "    any(",
+    '        target_arch = "x86",',
+    '        target_arch = "x86_64",',
+    '        target_arch = "aarch64",',
+    '        target_arch = "arm",',
+    '        target_arch = "riscv32",',
+    '        target_arch = "riscv64"',
+    "    )",
+    ")))]",
+    'compile_error!("the error codes in this shim are the asm-generic Linux errno values, which not every Linux ABI uses (for example ENODATA differs on Linux/SPARC); build for a supported Linux target or port the table");',
     "",
     "#[forbid(unsafe_code)]",
     "pub mod safe;",
@@ -656,7 +697,9 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
       "    _opaque: [u8; 0],",
       "}",
     );
-    for (const t of o.typedefs) L.push("", `/// \`typedef struct ${o.tag} ${t};\``, `pub type ${t} = ${o.tag};`);
+    // A typedef spelled like its tag reuses the struct name; an alias would
+    // redeclare it. Distinct typedef names (tok/tok_t) still get an alias.
+    for (const t of o.typedefs) if (t !== o.tag) L.push("", `/// \`typedef struct ${o.tag} ${t};\``, `pub type ${t} = ${o.tag};`);
   }
 
   for (const f of fns) {
@@ -730,9 +773,9 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
         "        // dereferenced; Kani fails the harness if the shim does.",
         "        // SAFETY: see above.",
       );
-      const call = `        let fva_rc = unsafe { ${f.name}(${args.join(", ")}) };`;
+      const call = `        let fva_rc = unsafe { super::${f.name}(${args.join(", ")}) };`;
       if (call.length <= 100) body.push(call);
-      else body.push(`        let fva_rc = unsafe {`, `            ${f.name}(`, ...args.map((a) => `                ${a},`), "            )", "        };");
+      else body.push(`        let fva_rc = unsafe {`, `            super::${f.name}(`, ...args.map((a) => `                ${a},`), "            )", "        };");
       if (f.kind === "constructor") body.push("        assert!(fva_rc.is_null());");
       else if (f.kind === "destructor") body.push("        let _ = fva_rc;");
       else body.push("        assert_eq!(fva_rc, Errno::Inval.code());");
@@ -757,7 +800,7 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
         `        // \`${f.name}(NULL)\` is a no-op, like free(NULL).`,
         `        // fva-unsafe(kani-only): the call under test with a null handle.`,
         "        // SAFETY: see above.",
-        `        unsafe { ${f.name}(core::ptr::null_mut()) };`,
+        `        unsafe { super::${f.name}(core::ptr::null_mut()) };`,
       ]);
       entries.push({
         id,
@@ -787,6 +830,19 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
       }
     }
 
+    // 1b. Aliased handles: two parameters naming the same live handle must
+    // not become overlapping references when at least one is &mut. Distinct
+    // handles and shared+shared pairs keep the current behaviour.
+    const handleRoles = f.roles.filter((r): r is Extract<ParamRole, { role: "handle" }> => r.role === "handle");
+    for (let i = 0; i < handleRoles.length; i++) {
+      for (let j = i + 1; j < handleRoles.length; j++) {
+        const a = handleRoles[i];
+        const b = handleRoles[j];
+        if (!a.mut && !b.mut) continue;
+        L.push(`    if ${rustIdent(a.name)} as *const u8 == ${rustIdent(b.name)} as *const u8 {`, `        return ${failRet};`, "    }");
+      }
+    }
+
     // 2. Conversions (the unsafe blocks), in parameter order.
     for (const r of f.roles) {
       if (r.role === "scalar" || r.role === "out") continue;
@@ -798,8 +854,8 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
         const line = L.length;
         L.push(
           `    // SAFETY: \`${r.name}\` is non-null (checked above). Caller contract: it came`,
-          "    // from this module's constructor, has not been freed, and is not in use",
-          "    // by another call.",
+          "    // from this module's constructor, has not been freed, is not in use",
+          "    // by another call, and does not alias another handle argument of this call.",
           `    let ${n} = unsafe { ${r.mut ? "&mut " : "&"}*${n}.cast::<safe::${T}>() };`,
         );
         addHarness(r.name, "null", harnessCall(r.name, "null", `A null \`${r.name}\` is rejected before anything is dereferenced.`));
@@ -809,7 +865,7 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
           line,
           operation: `\`${r.mut ? "&mut " : "&"}*\` (handle to \`safe::${T}\`)`,
           justification: "NULL is rejected before this block; a non-null handle points to the value the constructor boxed.",
-          assumed: `the handle came from \`${ctorFor.get(r.tag) ?? "this module's constructor"}\`, has not been freed${freeFor.has(r.tag) ? ` with \`${freeFor.get(r.tag)}\`` : ""}, and is not used by another call at the same time`,
+          assumed: `the handle came from \`${ctorFor.get(r.tag) ?? "this module's constructor"}\`, has not been freed${freeFor.has(r.tag) ? ` with \`${freeFor.get(r.tag)}\`` : ""}, is not used by another call at the same time${r.mut ? ", and does not alias another handle argument passed to the same call" : ""}`,
           harnesses: harnessesFor.get(r.name) ?? [],
         });
       } else if (r.role === "cstr") {
@@ -852,18 +908,29 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
       } else if (r.role === "buffer") {
         const ln = rustIdent(r.len);
         const E = safeElem(r);
-        const cast = r.char ? `.cast::<u8>()` : "";
-        L.push(`    let ${n}: ${r.mut ? "&mut " : "&"}[${E}] = if ${ln} == 0 {`, `        ${r.mut ? "&mut " : "&"}[]`, "    } else {");
+        // Mutable buffers may hold uninitialised bytes: build a MaybeUninit
+        // slice (valid over uninitialised memory) instead of an initialised
+        // &mut [T], which from_raw_parts_mut would require to be valid already.
+        const cast = r.mut ? `.cast::<core::mem::MaybeUninit<${E}>>()` : r.char ? `.cast::<u8>()` : "";
+        const sliceTy = r.mut ? `&mut [core::mem::MaybeUninit<${E}>]` : `&[${E}]`;
+        L.push(`    let ${n}: ${sliceTy} = if ${ln} == 0 {`, `        ${r.mut ? "&mut " : "&"}[]`, "    } else {");
         L.push(`        // fva-unsafe: ${id}`);
         const line = L.length;
         L.push(
           `        // SAFETY: \`${r.name}\` is non-null (NULL with a non-zero length is rejected`,
           `        // above)${r.elem.align1 ? "" : ", aligned"} and \`${r.len}\` elements fit in isize::MAX bytes.`,
-          `        // Caller contract: \`${r.name}\` points to \`${r.len}\` ${r.mut ? "writable" : "readable"} elements, not`,
+          ...(r.mut
+            ? ["        // The elements may be uninitialised: a MaybeUninit slice is valid over them."]
+            : []),
+          `        // Caller contract: \`${r.name}\` points to \`${r.len}\` ${r.mut ? "writable (possibly uninitialised)" : "readable"} elements, not`,
           "        // aliased by another buffer or out-parameter of this call.",
-          `        unsafe { core::slice::${r.mut ? "from_raw_parts_mut" : "from_raw_parts"}(${n}${cast}, ${ln}) }`,
-          "    };",
         );
+        // rustfmt would wrap the unsafe block once the line exceeds 100 cols; emit that form directly.
+        const unsafeBody = `core::slice::${r.mut ? "from_raw_parts_mut" : "from_raw_parts"}(${n}${cast}, ${ln})`;
+        const unsafeOne = `        unsafe { ${unsafeBody} }`;
+        if (unsafeOne.length <= 100) L.push(unsafeOne);
+        else L.push("        unsafe {", `            ${unsafeBody}`, "        }");
+        L.push("    };");
         addHarness(r.name, "null_with_len", harnessCall(r.name, "null", `A null \`${r.name}\` with a non-zero \`${r.len}\` is rejected (ptr/len mismatch).`));
         addHarness(r.name, "len_too_large", harnessCall(r.name, "huge", `A \`${r.len}\` larger than a Rust slice may span is rejected.`));
         if (!r.elem.align1) addHarness(r.name, "misaligned", harnessCall(r.name, "misaligned", `A misaligned \`${r.name}\` is rejected before anything is dereferenced.`));
@@ -873,7 +940,7 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
           line,
           operation: `\`slice::${r.mut ? "from_raw_parts_mut" : "from_raw_parts"}\` (${r.cElem} buffer of length \`${r.len}\`)`,
           justification: `Length 0 never reaches this block; NULL with a non-zero length${r.elem.align1 ? " and" : ","} a length beyond isize::MAX bytes${r.elem.align1 ? "" : " and a misaligned pointer"} are rejected before it.`,
-          assumed: `\`${r.name}\` points to \`${r.len}\` ${r.mut ? "writable" : "readable, initialised"} elements that no other buffer or out-parameter of the call overlaps`,
+          assumed: `\`${r.name}\` points to \`${r.len}\` ${r.mut ? "writable (possibly uninitialised; safe code receives MaybeUninit and must write before reading)" : "readable, initialised"} elements that no other buffer or out-parameter of the call overlaps`,
           harnesses: harnessesFor.get(r.name) ?? [],
         });
       }
@@ -897,11 +964,56 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
       L.push(...callLines("", ""));
     } else if (f.kind === "constructor") {
       L.push(...callLines("match ", " {"));
+      // Fallible allocation (Box::try_new is unstable): allocate by hand; on
+      // failure drop the prepared value and return NULL, as the C contract
+      // requires, instead of aborting inside Box::new.
+      const safeTy = camel((f.ret.base as { tag: string }).tag);
+      const spelled = (f.ret.base as { spelled: string }).spelled;
+      const allocId = `${module}.${f.name}.alloc`;
+      const writeId = `${module}.${f.name}.handle`;
+      L.push("        Ok(fva_v) => {", `            // fva-unsafe: ${allocId}`);
+      const allocLine = L.length;
       L.push(
-        `        Ok(fva_v) => Box::into_raw(Box::new(fva_v)).cast::<${(f.ret.base as { spelled: string }).spelled}>(),`,
+        `            // SAFETY: Layout::new::<safe::${safeTy}>() describes the value;`,
+        "            // alloc returns suitably aligned memory for it or null. On null",
+        "            // the value is dropped (released) and NULL returned below.",
+        `            let fva_p = unsafe { std::alloc::alloc(core::alloc::Layout::new::<safe::${safeTy}>()) };`,
+        "            if fva_p.is_null() {",
+        "                drop(fva_v);",
+        "                core::ptr::null_mut()",
+        "            } else {",
+        `                // fva-unsafe: ${writeId}`,
+      );
+      const writeLine = L.length;
+      L.push(
+        `                // SAFETY: fva_p is the non-null allocation above, sized and`,
+        `                // aligned for safe::${safeTy}; writing moves the value into it.`,
+        `                unsafe { core::ptr::write(fva_p.cast::<safe::${safeTy}>(), fva_v) };`,
+        `                fva_p.cast::<${spelled}>()`,
+        "            }",
+        "        }",
         "        Err(_) => core::ptr::null_mut(),",
         "    }",
       );
+      const ctorHarnesses = [...harnessesFor.values()].flat();
+      entries.push({
+        id: allocId,
+        fn: f.name,
+        line: allocLine,
+        operation: "`alloc` (fallible handle allocation)",
+        justification: "Allocation failure drops the prepared value and returns NULL; the write below runs only on a non-null allocation.",
+        assumed: "the global allocator honours `Layout` (the same contract `Box` relies on)",
+        harnesses: ctorHarnesses,
+      });
+      entries.push({
+        id: writeId,
+        fn: f.name,
+        line: writeLine,
+        operation: "`ptr::write` (handle value into its allocation)",
+        justification: "NULL is handled above; size and alignment come from `Layout::new` for the safe value type.",
+        assumed: "the allocation is exclusively owned here and not aliased",
+        harnesses: ctorHarnesses,
+      });
     } else {
       const outs = f.roles.filter((r): r is Extract<ParamRole, { role: "out" }> => r.role === "out");
       L.push(...callLines("match ", " {"));
@@ -977,11 +1089,23 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
     "",
   ];
   const needsErrno = fns.some((f) => f.kind === "status" || f.kind === "constructor");
+  // Collect FFI imports from the structured types in the safe signature,
+  // never from its text: a parameter merely named c_count is not a type.
   const safeFfi = new Set<string>();
+  const addFfi = (t: string): void => {
+    if (t.startsWith("c_")) safeFfi.add(t);
+  };
   for (const f of fns) {
     if (f.kind === "destructor") continue;
-    const sig = safeSig(f);
-    for (const m of (sig.params.join(" ") + sig.ret).matchAll(/\bc_\w+/g)) safeFfi.add(m[0]);
+    for (const r of f.roles) {
+      if (r.role === "scalar") addFfi(r.rust);
+      else if (r.role === "in" || r.role === "out") addFfi(r.elem.rust);
+      else if (r.role === "buffer") addFfi(safeElem(r));
+    }
+    if (f.kind === "value") addFfi((f.ret.base as { info: IntInfo }).info.rust);
+    else if (f.kind === "status") {
+      for (const r of f.roles) if (r.role === "out") addFfi(r.elem.rust);
+    }
   }
   if (needsErrno) S.push("use crate::Errno;");
   const sf = [...safeFfi].sort();
@@ -1109,12 +1233,17 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
     "# edit (`fva shim --check` fails on drift).",
     "#",
     `# Before including: set ${M}_C_OBJS to the legacy object files.`,
+    "# Also set .DEFAULT_GOAL (for example `.DEFAULT_GOAL := all`) BEFORE",
+    "# including this fragment: in Rust mode the phony archive rule below",
+    "# would otherwise become the default goal.",
     `# After including: link $(${M}_OBJS) and $(${M}_LDLIBS).`,
     `# Select the implementation with IMPL_${M}=c (default) or IMPL_${M}=rust.`,
     `IMPL_${M} ?= c`,
     `FVA_SHIM_${M}_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))`,
     `FVA_SHIM_${M}_TARGET ?= $(FVA_SHIM_${M}_DIR)/target`,
-    `FVA_SHIM_${M}_LIB := $(FVA_SHIM_${M}_TARGET)/release/${lib}`,
+    `# Cargo puts the archive under <target>/release/, or <target>/<triple>/release/`,
+    "# when CARGO_BUILD_TARGET is set; mirror that here.",
+    `FVA_SHIM_${M}_LIB := $(FVA_SHIM_${M}_TARGET)/$(if $(CARGO_BUILD_TARGET),$(CARGO_BUILD_TARGET)/)release/${lib}`,
     "CARGO ?= cargo",
     "",
     `ifeq ($(IMPL_${M}),rust)`,
@@ -1124,7 +1253,7 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
     "# Phony so cargo, not make, decides whether the library is up to date.",
     `.PHONY: $(FVA_SHIM_${M}_LIB)`,
     `$(FVA_SHIM_${M}_LIB):`,
-    `\t$(CARGO) build --release --manifest-path $(FVA_SHIM_${M}_DIR)/Cargo.toml --target-dir $(FVA_SHIM_${M}_TARGET)`,
+    `\t$(CARGO) build --release --manifest-path $(FVA_SHIM_${M}_DIR)/Cargo.toml --target-dir $(FVA_SHIM_${M}_TARGET) $(if $(CARGO_BUILD_TARGET),--target $(CARGO_BUILD_TARGET))`,
     `else ifeq ($(IMPL_${M}),c)`,
     `${M}_OBJS := $(${M}_C_OBJS)`,
     `${M}_LDLIBS :=`,
@@ -1146,11 +1275,26 @@ export function generateShim(h: ParsedHeader, module: string, opts: ShimOptions 
     `if(FVA_${M}_RUST)`,
     "  find_program(FVA_CARGO cargo REQUIRED)",
     `  set(FVA_SHIM_${M}_TARGET "\${CMAKE_CURRENT_BINARY_DIR}/fva-shim-${module}")`,
-    `  set(FVA_SHIM_${M}_LIB "\${FVA_SHIM_${M}_TARGET}/release/${lib}")`,
+    "  # Cargo puts the archive under <target>/release/, or <target>/<triple>/release/",
+    "  # when CARGO_BUILD_TARGET is set (variable or environment); mirror that here.",
+    `  if(DEFINED CARGO_BUILD_TARGET AND NOT CARGO_BUILD_TARGET STREQUAL "")`,
+    `    set(FVA_SHIM_${M}_TRIPLE "\${CARGO_BUILD_TARGET}")`,
+    `  elseif(DEFINED ENV{CARGO_BUILD_TARGET} AND NOT "$ENV{CARGO_BUILD_TARGET}" STREQUAL "")`,
+    `    set(FVA_SHIM_${M}_TRIPLE "$ENV{CARGO_BUILD_TARGET}")`,
+    "  else()",
+    `    set(FVA_SHIM_${M}_TRIPLE "")`,
+    "  endif()",
+    `  if(FVA_SHIM_${M}_TRIPLE)`,
+    `    set(FVA_SHIM_${M}_LIB "\${FVA_SHIM_${M}_TARGET}/\${FVA_SHIM_${M}_TRIPLE}/release/${lib}")`,
+    "  else()",
+    `    set(FVA_SHIM_${M}_LIB "\${FVA_SHIM_${M}_TARGET}/release/${lib}")`,
+    "  endif()",
+    `  set(FVA_SHIM_${M}_CARGO_ARGS --release --manifest-path "\${CMAKE_CURRENT_LIST_DIR}/Cargo.toml" --target-dir "\${FVA_SHIM_${M}_TARGET}")`,
+    `  if(FVA_SHIM_${M}_TRIPLE)`,
+    `    list(APPEND FVA_SHIM_${M}_CARGO_ARGS --target "\${FVA_SHIM_${M}_TRIPLE}")`,
+    "  endif()",
     `  add_custom_target(fva_shim_${module}_build`,
-    `    COMMAND "\${FVA_CARGO}" build --release`,
-    `            --manifest-path "\${CMAKE_CURRENT_LIST_DIR}/Cargo.toml"`,
-    `            --target-dir "\${FVA_SHIM_${M}_TARGET}"`,
+    `    COMMAND "\${FVA_CARGO}" build \${FVA_SHIM_${M}_CARGO_ARGS}`,
     `    BYPRODUCTS "\${FVA_SHIM_${M}_LIB}"`,
     "    VERBATIM)",
     `  add_library(fva_${module} STATIC IMPORTED GLOBAL)`,
@@ -1204,17 +1348,21 @@ export function writeShim(outDir: string, g: GeneratedShim): ShimWriteResult {
     written.push(rel);
   }
   const safe = join(outDir, "src", "safe.rs");
-  const safeKept = existsSync(safe);
-  if (!safeKept) {
-    writeFileSync(safe, g.safeStub);
+  mkdirSync(dirname(safe), { recursive: true });
+  try {
+    // Exclusive create: a safe.rs appearing concurrently is kept, never truncated.
+    writeFileSync(safe, g.safeStub, { flag: "wx" });
     written.push("src/safe.rs");
+    return { written, safeKept: false };
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return { written, safeKept: true };
+    throw e;
   }
-  return { written, safeKept };
 }
 
 export interface ShimDrift {
   file: string;
-  problem: "missing" | "differs";
+  problem: "missing" | "differs" | "invalid";
   /** First differing line (1-based), when the file differs. */
   line?: number;
   expected?: string;
@@ -1239,7 +1387,14 @@ export function checkShim(outDir: string, g: GeneratedShim): ShimDrift[] {
       drift.push({ file: rel, problem: "differs", line: i + 1, expected: e[i] ?? "(end of file)", actual: a[i] ?? "(end of file)" });
     }
   }
-  if (!existsSync(join(outDir, "src", "safe.rs"))) drift.push({ file: "src/safe.rs", problem: "missing" });
+  // safe.rs is the user's (content is never compared), but it must be a
+  // regular file Cargo can compile: a directory there is not "in sync".
+  const safePath = join(outDir, "src", "safe.rs");
+  try {
+    if (!statSync(safePath).isFile()) drift.push({ file: "src/safe.rs", problem: "invalid" });
+  } catch {
+    drift.push({ file: "src/safe.rs", problem: "missing" });
+  }
   return drift;
 }
 
@@ -1282,7 +1437,9 @@ export function shimCommand(argv: string[], log: (s: string) => void = console.l
         log(
           d.problem === "missing"
             ? `  ${d.file}: missing`
-            : `  ${d.file}:${d.line}: expected ${JSON.stringify(d.expected)}, found ${JSON.stringify(d.actual)}`,
+            : d.problem === "invalid"
+              ? `  ${d.file}: not a regular file`
+              : `  ${d.file}:${d.line}: expected ${JSON.stringify(d.expected)}, found ${JSON.stringify(d.actual)}`,
         );
       }
     }

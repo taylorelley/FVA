@@ -99,7 +99,7 @@ export function createWorkbenchServer(root: string) {
       // A fixed path under the project's .fva directory: never user-chosen.
       const svg = join(root, ".fva", "assurance", "gsn.svg");
       if (existsSync(svg)) send(200, MIME[".svg"], readFileSync(svg));
-      else send(404, "text/plain", "no assurance case yet: run fva assurance gsn");
+      else send(404, "text/plain", "no assurance case yet: run fva assurance gsn --bundle <evidence-bundle-dir>");
       return;
     }
     // Static UI.

@@ -8,11 +8,26 @@ option(FVA_TOKENIZER_RUST "Link the Rust implementation of module tokenizer" OFF
 if(FVA_TOKENIZER_RUST)
   find_program(FVA_CARGO cargo REQUIRED)
   set(FVA_SHIM_TOKENIZER_TARGET "${CMAKE_CURRENT_BINARY_DIR}/fva-shim-tokenizer")
-  set(FVA_SHIM_TOKENIZER_LIB "${FVA_SHIM_TOKENIZER_TARGET}/release/libfva_shim_tokenizer.a")
+  # Cargo puts the archive under <target>/release/, or <target>/<triple>/release/
+  # when CARGO_BUILD_TARGET is set (variable or environment); mirror that here.
+  if(DEFINED CARGO_BUILD_TARGET AND NOT CARGO_BUILD_TARGET STREQUAL "")
+    set(FVA_SHIM_TOKENIZER_TRIPLE "${CARGO_BUILD_TARGET}")
+  elseif(DEFINED ENV{CARGO_BUILD_TARGET} AND NOT "$ENV{CARGO_BUILD_TARGET}" STREQUAL "")
+    set(FVA_SHIM_TOKENIZER_TRIPLE "$ENV{CARGO_BUILD_TARGET}")
+  else()
+    set(FVA_SHIM_TOKENIZER_TRIPLE "")
+  endif()
+  if(FVA_SHIM_TOKENIZER_TRIPLE)
+    set(FVA_SHIM_TOKENIZER_LIB "${FVA_SHIM_TOKENIZER_TARGET}/${FVA_SHIM_TOKENIZER_TRIPLE}/release/libfva_shim_tokenizer.a")
+  else()
+    set(FVA_SHIM_TOKENIZER_LIB "${FVA_SHIM_TOKENIZER_TARGET}/release/libfva_shim_tokenizer.a")
+  endif()
+  set(FVA_SHIM_TOKENIZER_CARGO_ARGS --release --manifest-path "${CMAKE_CURRENT_LIST_DIR}/Cargo.toml" --target-dir "${FVA_SHIM_TOKENIZER_TARGET}")
+  if(FVA_SHIM_TOKENIZER_TRIPLE)
+    list(APPEND FVA_SHIM_TOKENIZER_CARGO_ARGS --target "${FVA_SHIM_TOKENIZER_TRIPLE}")
+  endif()
   add_custom_target(fva_shim_tokenizer_build
-    COMMAND "${FVA_CARGO}" build --release
-            --manifest-path "${CMAKE_CURRENT_LIST_DIR}/Cargo.toml"
-            --target-dir "${FVA_SHIM_TOKENIZER_TARGET}"
+    COMMAND "${FVA_CARGO}" build ${FVA_SHIM_TOKENIZER_CARGO_ARGS}
     BYPRODUCTS "${FVA_SHIM_TOKENIZER_LIB}"
     VERBATIM)
   add_library(fva_tokenizer STATIC IMPORTED GLOBAL)

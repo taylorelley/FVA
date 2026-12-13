@@ -136,13 +136,18 @@ export interface PortModule {
   deps: string[];
   /** Callee USRs outside the indexed sources (e.g. the C library). */
   externalCalls: string[];
+  /**
+   * Declared-but-undefined callees a `--resolve` decision assigns to this
+   * module: not functions indexed here, but this module must define them.
+   */
+  assigned?: { usr: string; name: string; declaredAt: string[] }[];
   /** Gap ids that block this module directly. */
   blockedBy: string[];
   /** Index into the leaf-first order. */
   order: number;
 }
 
-export type GapKind = "cycle" | "indirect" | "unknown";
+export type GapKind = "cycle" | "indirect" | "unknown" | "internal";
 
 export interface Gap {
   id: string;
@@ -426,16 +431,24 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
   const rel = (f: string): string => toPosix(relative(root, f) || basename(f));
 
   // -- modules
+  // Grouping identity is distinct from the display name: two translation
+  // units (`foo.c`, `foo.cpp`) display alike but are different modules, and
+  // the source-root directory (identity `.`) is distinct from a nested
+  // directory that happens to share the root's basename. Slugs come from
+  // the display name and are deduplicated where displays collide.
   const moduleOf = new Map<string, string>();
+  const displayById = new Map<string, string>();
   const unmapped: string[] = [];
   for (const f of [...fns.values()].sort((a, b) => byString(a.usr, b.usr))) {
     const r = rel(f.file);
     let m: string | undefined;
     if (opts.group === "tu") {
-      m = r.slice(0, r.length - extname(r).length);
+      m = r;
+      displayById.set(m, r.slice(0, r.length - extname(r).length));
     } else if (opts.group === "dir") {
       const d = dirname(r);
-      m = d === "." ? basename(root) || "root" : d;
+      m = d;
+      displayById.set(m, d === "." ? basename(root) || "root" : d);
     } else {
       if (!opts.map) throw new PlanPortError("--group map needs --map <file>");
       const byFn = opts.map.modules.filter((x) => (x.functions ?? []).some((n) => n === f.name || n === f.usr));
@@ -449,11 +462,33 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
       m = hits[0]?.name;
       if (!m) unmapped.push(`${f.name} (${r})`);
     }
-    if (m) moduleOf.set(f.usr, m);
+    if (m) {
+      moduleOf.set(f.usr, m);
+      if (!displayById.has(m)) displayById.set(m, m);
+    }
   }
   if (unmapped.length) {
     throw new PlanPortError(`the map leaves ${unmapped.length} function(s) in no module: ${unmapped.join(", ")}`);
   }
+  // Colliding display names (foo.c/foo.cpp, or src root vs nested src/) get
+  // the full identity as display so names, deps and decisions stay unambiguous.
+  const byDisplay = new Map<string, string[]>();
+  for (const [id, d] of displayById) byDisplay.set(d, [...(byDisplay.get(d) ?? []), id]);
+  for (const [d, ids] of byDisplay) {
+    if (ids.length > 1) for (const id of ids) displayById.set(id, id === "." ? `${d} (root)` : id);
+  }
+  const displayOf = (id: string): string => displayById.get(id) ?? id;
+  /** A decision names modules by display name; resolve back to the grouping identity. */
+  const identityForDisplay = (name: string, gap: string): string => {
+    const hits = [...displayById.entries()].filter(([, d]) => d === name).map(([i]) => i);
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) {
+      throw new PlanPortError(
+        `decision ${gap}: module ${name} is ambiguous (${hits.sort(byString).join(", ")} share that display name); regroup or rename in the map`,
+      );
+    }
+    throw new PlanPortError(`decision ${gap}: no module ${name}`);
+  };
 
   // -- decisions
   const decisions = new Map((opts.resolve?.decisions ?? []).map((d) => [d.gap, d]));
@@ -483,6 +518,9 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
   };
   const fnEdges: [string, string][] = [];
   const unknownCalls = new Map<string, { callers: string[]; modules: Set<string> }>();
+  /** Declared-but-undefined callees assigned to a module by decision, keyed by module identity then callee USR. */
+  const assignedById = new Map<string, Map<string, { usr: string; name: string; declaredAt: string[] }>>();
+  const nameOfUsr = (usr: string): string => usr.split("@F@")[1] ?? usr;
   const relLoc = (x: string): string => {
     const lm = x.match(/^(.*):(\d+)$/)!;
     return `${rel(lm[1])}:${lm[2]}`;
@@ -509,8 +547,18 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
         if (d.external) {
           externalCalls.get(m)!.add(c);
         } else if (d.module) {
-          if (!modEdges.has(d.module)) throw new PlanPortError(`decision ${id}: no module ${d.module}`);
-          if (d.module !== m) modEdges.get(m)!.add(d.module);
+          const target = identityForDisplay(d.module, id);
+          if (!modEdges.has(target)) throw new PlanPortError(`decision ${id}: no module ${d.module}`);
+          if (target !== m) modEdges.get(m)!.add(target);
+          // The dependency alone does not tell the target module to write
+          // the callee (it has no definition here): keep the obligation.
+          const per = assignedById.get(target) ?? new Map<string, { usr: string; name: string; declaredAt: string[] }>();
+          per.set(c, {
+            usr: c,
+            name: nameOfUsr(c),
+            declaredAt: [...(declared.get(c) ?? [])].map(relLoc).sort(byString),
+          });
+          assignedById.set(target, per);
         } else {
           throw new PlanPortError(`decision ${id} needs "external": true or "module": "<name>"`);
         }
@@ -576,28 +624,34 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
     const comps = tarjan([...modEdges.keys()], (n) => [...modEdges.get(n)!]).filter((c) => c.length > 1);
     let changed = false;
     for (const comp of comps) {
-      const id = `cycle:${comp.join(",")}`;
+      const id = `cycle:${comp.map(displayOf).join(",")}`;
       const d = decisions.get(id);
       if (!d) continue;
       used.add(id);
       applied.push(id);
       changed = true;
       if (d.action === "merge") {
-        const name = d.name ?? comp.join("+");
+        const name = d.name ?? comp.map(displayOf).join("+");
         if (modEdges.has(name) && !comp.includes(name)) {
           throw new PlanPortError(`decision ${id}: merged name ${name} is already a module`);
         }
         const edges = new Set<string>();
         const ext = new Set<string>();
         const mem: string[] = [];
+        const asg = new Map<string, { usr: string; name: string; declaredAt: string[] }>();
         for (const c of comp) {
           for (const e of modEdges.get(c)!) if (!comp.includes(e)) edges.add(e);
           for (const e of externalCalls.get(c)!) ext.add(e);
+          for (const [usr, v] of assignedById.get(c) ?? []) asg.set(usr, v);
           mem.push(...members.get(c)!);
           modEdges.delete(c);
           externalCalls.delete(c);
+          assignedById.delete(c);
           members.delete(c);
+          displayById.delete(c);
         }
+        if (asg.size) assignedById.set(name, asg);
+        displayById.set(name, name);
         modEdges.set(name, edges);
         externalCalls.set(name, ext);
         members.set(name, mem.sort(byString));
@@ -612,10 +666,12 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
       } else if (d.action === "break") {
         if (!d.drop?.length) throw new PlanPortError(`decision ${id}: "break" needs "drop": [{"from", "to"}]`);
         for (const e of d.drop) {
-          if (!comp.includes(e.from) || !comp.includes(e.to) || !modEdges.get(e.from)!.has(e.to)) {
+          const from = identityForDisplay(e.from, id);
+          const to = identityForDisplay(e.to, id);
+          if (!comp.includes(from) || !comp.includes(to) || !modEdges.get(from)!.has(to)) {
             throw new PlanPortError(`decision ${id}: ${e.from} -> ${e.to} is not an edge of this cycle`);
           }
-          modEdges.get(e.from)!.delete(e.to);
+          modEdges.get(from)!.delete(to);
         }
       } else {
         throw new PlanPortError(`decision ${id} needs "action": "merge" or "break"`);
@@ -630,10 +686,42 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
     );
   }
 
+  // Internal-linkage helpers called across a module boundary: the callee's
+  // module ABI excludes them, so separate Rust modules cannot follow the
+  // stated contract for that call until the split changes. Same-module
+  // callers are fine and stay excluded without a gap.
+  const internalCallers = new Map<string, string[]>();
+  for (const [a, b] of fnEdges) {
+    if (moduleOf.get(a) !== moduleOf.get(b) && !hasExternalLinkage(b)) {
+      const caller = fns.get(a)!;
+      const list = internalCallers.get(b) ?? [];
+      list.push(`${caller.name} (${rel(caller.file)}:${caller.line})`);
+      internalCallers.set(b, list);
+    }
+  }
+  for (const [usr, callers] of [...internalCallers].sort((x, y) => byString(x[0], y[0]))) {
+    const callee = fns.get(usr)!;
+    const where = `${rel(callee.file)}:${callee.line}`;
+    gaps.push({
+      id: `internal:${usr}`,
+      slug: "",
+      kind: "internal",
+      message:
+        `${callee.name} (${where}) has internal linkage but is called from another module by ` +
+        `${[...new Set(callers)].sort(byString).join(", ")}; its module's ABI contract excludes it, ` +
+        "so the split needs a linkage change or regrouping",
+      modules: [moduleOf.get(usr)!],
+      where,
+      howToResolve:
+        `regroup so ${callee.name} and its callers share a module, or give ${callee.name} external linkage ` +
+        `(drop static) and re-run \`safety trace\``,
+    });
+  }
+
   const comps = tarjan([...modEdges.keys()], (n) => [...modEdges.get(n)!]);
   const cycleGaps: Gap[] = [];
   for (const comp of comps.filter((c) => c.length > 1)) {
-    const id = `cycle:${comp.join(",")}`;
+    const id = `cycle:${comp.map(displayOf).join(",")}`;
     const edges = comp.flatMap((a) => [...modEdges.get(a)!].filter((b) => comp.includes(b)).sort(byString).map((b) => `${a} -> ${b}`));
     cycleGaps.push({
       id,
@@ -648,11 +736,11 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
         `(a dropped edge means the caller keeps calling the C side through the ABI until both are ported)`,
     });
   }
-  const kindRank: Record<GapKind, number> = { cycle: 0, indirect: 1, unknown: 2 };
+  const kindRank: Record<GapKind, number> = { cycle: 0, indirect: 1, internal: 2, unknown: 3 };
   const allGaps = [...cycleGaps, ...gaps].sort((a, b) => kindRank[a.kind] - kindRank[b.kind] || byString(a.id, b.id));
   allGaps.forEach((g, i) => {
     g.slug = `gap-${String(i + 1).padStart(2, "0")}`;
-    g.modules.sort(byString);
+    g.modules = [...new Set(g.modules.map((x) => displayOf(x)))].sort(byString);
   });
 
   // -- order, slugs, module records
@@ -660,7 +748,7 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
   const slugs = new Map<string, string>();
   const taken = new Set<string>();
   for (const m of [...order].sort(byString)) {
-    const base = slugify(m);
+    const base = slugify(displayOf(m));
     let s = base;
     for (let k = 2; taken.has(s); k++) s = `${base}-${k}`;
     taken.add(s);
@@ -685,13 +773,14 @@ export function planPort(graph: TraceGraph, opts: PlanPortOptions): PortPlan {
         cxx: f.cxx,
       }));
     return {
-      name: m,
+      name: displayOf(m),
       slug: slugs.get(m)!,
       files: [...new Set(mine.map((f) => f.file))].sort(byString),
       functions: mine,
-      deps: [...modEdges.get(m)!].sort(byString),
+      deps: [...new Set([...modEdges.get(m)!].map(displayOf))].sort(byString),
       externalCalls: [...externalCalls.get(m)!].sort(byString),
-      blockedBy: allGaps.filter((g) => g.modules.includes(m)).map((g) => g.slug),
+      assigned: [...(assignedById.get(m)?.values() ?? [])].sort((a, b) => byString(a.usr, b.usr)),
+      blockedBy: allGaps.filter((g) => g.modules.includes(displayOf(m))).map((g) => g.slug),
       order: i,
     };
   });
@@ -751,6 +840,17 @@ export function renderContract(m: PortModule, plan: PortPlan): string {
     L.push("//   Rust shape (types from the C prototype):");
     L.push("//     #[no_mangle]");
     L.push(`//     pub extern "C" fn ${f.cxx ? f.name.replace(/\W+/g, "_") : f.name}(/* C parameters */) -> /* C return type */`);
+    L.push("");
+  }
+  if (m.assigned?.length) {
+    L.push("// Functions this module must define (assigned by a --resolve decision:");
+    L.push("// declared in the sources, defined nowhere in this build):");
+    for (const a of m.assigned) {
+      L.push(`// ${a.name}  [must define]`);
+      L.push(`//   USR: ${a.usr}`);
+      L.push(`//   declared: ${a.declaredAt.join(", ")}`);
+      L.push("//   prototype: not recorded in the trace graph (see the declaration)");
+    }
     L.push("");
   }
   if (internal) {
@@ -898,6 +998,14 @@ export function renderPlan(plan: PortPlan): string {
       L.push("");
       L.push(
         `Calls outside the indexed sources (kept as C imports): ${m.externalCalls.map((c) => `\`${c}\``).join(", ")}.`,
+      );
+    }
+    if (m.assigned?.length) {
+      L.push("");
+      L.push(
+        `Also defines (assigned by decision; declared but defined nowhere in this build, so this module must define them): ` +
+          m.assigned.map((a) => `\`${a.name}\``).join(", ") +
+          ".",
       );
     }
     L.push("");
@@ -1072,6 +1180,7 @@ export function planSummary(plan: PortPlan): unknown {
       functions: m.functions.map((f) => f.name),
       deps: m.deps,
       externalCalls: m.externalCalls,
+      assigned: (m.assigned ?? []).map((a) => a.usr),
       blockedBy: m.blockedBy,
       contract: contractPath(m),
     })),

@@ -1,6 +1,9 @@
 """Unit tests for scripts/check-pins.py (issue #4). Run: python3 -m unittest discover scripts/tests"""
+import contextlib
 import importlib.util
+import io
 import os
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location(
@@ -63,6 +66,72 @@ class CheckPins(unittest.TestCase):
     def test_malformed_declaration_fails(self):
         _, errors, _ = cp.check(FVA, {}, [{"key": "X"}], False)
         self.assertTrue(any("lacks" in e for e in errors))
+
+    def test_duplicate_declaration_identity_rejected(self):
+        # A stale record followed by a matching reviewed one must not pass,
+        # even under --strict: the first record was silently discarded.
+        src = {"toolkit": {"frama_c": "25.0-beta"}}
+        stale = decl(ours="32.0")
+        reviewed = decl(reviewed_by="assurance lead")
+        _, errors, _ = cp.check(FVA, src, [stale, reviewed], True)
+        self.assertTrue(any("duplicate" in e.lower() for e in errors), errors)
+        # Reverse order is a duplicate too, not a silent replacement.
+        _, errors, _ = cp.check(FVA, src, [reviewed, stale], True)
+        self.assertTrue(any("duplicate" in e.lower() for e in errors), errors)
+
+    def test_reviewer_must_be_nonempty_string(self):
+        src = {"toolkit": {"frama_c": "25.0-beta"}}
+        for bad in (True, "   ", "", 42, None):
+            with self.subTest(reviewed_by=bad):
+                rows, errors, _ = cp.check(FVA, src, [decl(reviewed_by=bad)], True)
+                self.assertEqual(len(errors), 1, rows)
+                self.assertIn("declared-open", [r["status"] for r in rows])
+
+    def _write(self, root, rel, text):
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+        return p
+
+    def _main(self, argv):
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            return cp.main(argv)
+
+    def test_main_input_errors_exit_2(self):
+        with tempfile.TemporaryDirectory() as td:
+            fva = self._write(td, "versions.env", "KANI_RELEASE=0.68.0\n")
+            open_pdd = os.path.join(td, "open-pdd")
+            self._write(open_pdd, "toolchain/x.env", "KANI_RELEASE=0.68.0\n")
+            empty = os.path.join(td, "empty")
+            os.makedirs(empty)
+            bad_toolkit = os.path.join(td, "toolkit-bad")
+            self._write(bad_toolkit, "docs/tool-versions.json", "{not json")
+            bad_div = self._write(td, "bad-divergences.json", "{not json")
+            cases = [
+                # empty --open-pdd dir (no toolchain/*.env)
+                ["--open-pdd", empty, "--fva", fva],
+                # missing --open-pdd dir
+                ["--open-pdd", os.path.join(td, "nope"), "--fva", fva],
+                # missing FVA pins file
+                ["--open-pdd", open_pdd, "--fva", os.path.join(td, "gone.env")],
+                # missing toolkit checkout file
+                ["--open-pdd", open_pdd, "--fva", fva, "--toolkit", empty],
+                # malformed toolkit JSON
+                ["--open-pdd", open_pdd, "--fva", fva, "--toolkit", bad_toolkit],
+                # malformed divergences JSON
+                ["--open-pdd", open_pdd, "--fva", fva, "--divergences", bad_div],
+            ]
+            for argv in cases:
+                with self.subTest(argv=argv):
+                    self.assertEqual(self._main(argv), 2)
+
+    def test_main_drift_still_exits_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            fva = self._write(td, "versions.env", "KANI_RELEASE=0.68.0\n")
+            open_pdd = os.path.join(td, "open-pdd")
+            self._write(open_pdd, "toolchain/x.env", "KANI_RELEASE=0.69.0\n")
+            self.assertEqual(self._main(["--open-pdd", open_pdd, "--fva", fva]), 1)
 
 
 if __name__ == "__main__":

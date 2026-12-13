@@ -2,12 +2,17 @@
 # edit (`fva shim --check` fails on drift).
 #
 # Before including: set TOKENIZER_C_OBJS to the legacy object files.
+# Also set .DEFAULT_GOAL (for example `.DEFAULT_GOAL := all`) BEFORE
+# including this fragment: in Rust mode the phony archive rule below
+# would otherwise become the default goal.
 # After including: link $(TOKENIZER_OBJS) and $(TOKENIZER_LDLIBS).
 # Select the implementation with IMPL_TOKENIZER=c (default) or IMPL_TOKENIZER=rust.
 IMPL_TOKENIZER ?= c
 FVA_SHIM_TOKENIZER_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 FVA_SHIM_TOKENIZER_TARGET ?= $(FVA_SHIM_TOKENIZER_DIR)/target
-FVA_SHIM_TOKENIZER_LIB := $(FVA_SHIM_TOKENIZER_TARGET)/release/libfva_shim_tokenizer.a
+# Cargo puts the archive under <target>/release/, or <target>/<triple>/release/
+# when CARGO_BUILD_TARGET is set; mirror that here.
+FVA_SHIM_TOKENIZER_LIB := $(FVA_SHIM_TOKENIZER_TARGET)/$(if $(CARGO_BUILD_TARGET),$(CARGO_BUILD_TARGET)/)release/libfva_shim_tokenizer.a
 CARGO ?= cargo
 
 ifeq ($(IMPL_TOKENIZER),rust)
@@ -17,7 +22,7 @@ TOKENIZER_LDLIBS := -lgcc_s -lutil -lrt -lpthread -lm -ldl
 # Phony so cargo, not make, decides whether the library is up to date.
 .PHONY: $(FVA_SHIM_TOKENIZER_LIB)
 $(FVA_SHIM_TOKENIZER_LIB):
-	$(CARGO) build --release --manifest-path $(FVA_SHIM_TOKENIZER_DIR)/Cargo.toml --target-dir $(FVA_SHIM_TOKENIZER_TARGET)
+	$(CARGO) build --release --manifest-path $(FVA_SHIM_TOKENIZER_DIR)/Cargo.toml --target-dir $(FVA_SHIM_TOKENIZER_TARGET) $(if $(CARGO_BUILD_TARGET),--target $(CARGO_BUILD_TARGET))
 else ifeq ($(IMPL_TOKENIZER),c)
 TOKENIZER_OBJS := $(TOKENIZER_C_OBJS)
 TOKENIZER_LDLIBS :=

@@ -114,11 +114,21 @@ def check(fva, sources, declarations, strict):
     rows, errors, warnings = [], [], []
     declared = {}
     for d in declarations:
+        if not isinstance(d, dict):
+            errors.append(f"declaration {d!r} is not an object")
+            continue
         missing = [k for k in ("key", "source", "ours", "theirs", "reason") if not d.get(k)]
         if missing:
             errors.append(f"declaration {d!r} lacks {', '.join(missing)}")
             continue
-        declared[(d["key"], d["source"])] = d
+        identity = (d["key"], d["source"])
+        if identity in declared:
+            errors.append(
+                f"duplicate declaration for {d['key']} from {d['source']} "
+                "(one declaration per key/source)"
+            )
+            continue
+        declared[identity] = d
     used = set()
     for key, source, their_key, norm in MAPPINGS:
         if source not in sources:
@@ -152,7 +162,7 @@ def check(fva, sources, declarations, strict):
                             f"{key}: declared divergence was {d['ours']} vs {d['theirs']}, now {ours} vs {theirs} "
                             "(pins moved: review the divergence again)"
                         )
-                    elif not d.get("reviewed_by"):
+                    elif not (isinstance(d.get("reviewed_by"), str) and d["reviewed_by"].strip()):
                         row["status"] = "declared-open"
                         msg = f"{key}: {ours} vs {source} {theirs}, declared but not yet reviewed ({d['reason']})"
                         (errors if strict else warnings).append(msg)
@@ -177,17 +187,31 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
-    fva = read_env(a.fva)
-    sources, read = {}, []
-    sources["open-pdd"], files = read_open_pdd(a.open_pdd)
-    read += [f"open-pdd:{f}" for f in files]
-    if a.toolkit:
-        sources["toolkit"], files = read_toolkit(a.toolkit)
-        read += [f"toolkit:{f}" for f in files]
-    declarations = []
-    if os.path.exists(a.divergences):
-        with open(a.divergences, encoding="utf-8") as f:
-            declarations = json.load(f).get("divergences", [])
+    try:
+        fva = read_env(a.fva)
+        sources, read = {}, []
+        sources["open-pdd"], files = read_open_pdd(a.open_pdd)
+        read += [f"open-pdd:{f}" for f in files]
+        if a.toolkit:
+            sources["toolkit"], files = read_toolkit(a.toolkit)
+            read += [f"toolkit:{f}" for f in files]
+        declarations = []
+        if os.path.exists(a.divergences):
+            with open(a.divergences, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or not isinstance(data.get("divergences", []), list):
+                raise ValueError(
+                    f"{a.divergences}: expected an object with a 'divergences' list"
+                )
+            declarations = data.get("divergences", [])
+    except SystemExit as e:
+        # read_open_pdd raises SystemExit(message) for an empty/missing
+        # checkout; documented input errors are exit 2, not drift (1).
+        print(e.code if isinstance(e.code, str) else f"check-pins: input error: {e}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, AttributeError, TypeError, KeyError) as e:
+        print(f"check-pins: input error: {e}", file=sys.stderr)
+        return 2
     rows, errors, warnings = check(fva, sources, declarations, a.strict)
 
     if a.json:

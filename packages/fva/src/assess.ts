@@ -279,7 +279,19 @@ export function writeAssessArtifacts(root: string, summaries: EvaSummary[], map:
   writeFileSync(join(dir, "trustmap.json"), JSON.stringify(map, null, 2) + "\n");
   const candidates = candidatesFromEva(summaries);
   if (candidates.length) {
-    writeFileSync(join(dir, "candidates.json"), JSON.stringify(candidates, null, 2) + "\n");
+    // Differential candidates live in this same queue (review.ts): EVA
+    // results replace EVA candidates, never the diff-owned ones (their
+    // triage decisions and change-request links would be lost).
+    const p = join(dir, "candidates.json");
+    let kept: Candidate[] = [];
+    if (existsSync(p)) {
+      try {
+        kept = (JSON.parse(readFileSync(p, "utf-8")) as Candidate[]).filter((c) => c.origin === "diff");
+      } catch {
+        kept = [];
+      }
+    }
+    writeFileSync(p, JSON.stringify([...candidates, ...kept], null, 2) + "\n");
   }
 }
 
