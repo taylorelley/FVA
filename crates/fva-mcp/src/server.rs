@@ -94,6 +94,25 @@ pub struct DiffOutput {
     pub run: serde_json::Value,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ToolkitInput {
+    /// The C/C++ project directory the toolkit analyses (its workspace).
+    pub project_dir: String,
+    /// Extra toolkit arguments: for prove, the source file then e.g.
+    /// --engine esbmc --entry main --unwind 8; for coverage,
+    /// --profile/--binary; for rust_import, the bundle path.
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct ToolkitOutput {
+    /// Status, completeness, findings counted by rule (first 200 in the
+    /// toolkit's findings schema), proof properties mapped to FVA results,
+    /// and the citation for receipts.
+    pub summary: serde_json::Value,
+}
+
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct CheckOutput {
     pub report: serde_json::Value,
@@ -179,6 +198,61 @@ impl FvaMcpServer {
     }
 
     #[tool(
+        name = "fva_toolkit_scan",
+        description = "safety-analysis-toolkit scan: Clang analysis and MISRA checks (partial mappings, reported as incomplete). Findings in the toolkit's schema. Read-only."
+    )]
+    fn toolkit_scan(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("scan", &project_dir, &args)
+    }
+
+    #[tool(
+        name = "fva_toolkit_trace",
+        description = "safety-analysis-toolkit trace: AST call graph and trace gaps (indirect calls, unresolved edges). Read-only."
+    )]
+    fn toolkit_trace(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("trace", &project_dir, &args)
+    }
+
+    #[tool(
+        name = "fva_toolkit_prove",
+        description = "safety-analysis-toolkit prove (ESBMC for C and C++, or Frama-C): each property mapped to an FVA result with the engine named by its recorded SHA-256. Read-only."
+    )]
+    fn toolkit_prove(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("prove", &project_dir, &args)
+    }
+
+    #[tool(
+        name = "fva_toolkit_coverage",
+        description = "safety-analysis-toolkit coverage import: existing LLVM coverage (MC/DC gaps as findings). Read-only."
+    )]
+    fn toolkit_coverage(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("coverage", &project_dir, &args)
+    }
+
+    #[tool(
+        name = "fva_toolkit_rust_import",
+        description = "safety-analysis-toolkit rust import: record a Rust evidence bundle as a toolkit run. Read-only."
+    )]
+    fn toolkit_rust_import(
+        &self,
+        Parameters(ToolkitInput { project_dir, args }): Parameters<ToolkitInput>,
+    ) -> Result<Json<ToolkitOutput>, ErrorData> {
+        toolkit_call("rust-import", &project_dir, &args)
+    }
+
+    #[tool(
         name = "fva_lock",
         description = "Write the open-pdd lock file (the approver's action after spec review). Requires an approval token."
     )]
@@ -237,4 +311,17 @@ impl FvaMcpServer {
             .map_err(|e| ErrorData::invalid_params(e, None))?;
         Ok(Json(MessageOutput { message }))
     }
+}
+
+fn toolkit_call(
+    op: &str,
+    project_dir: &str,
+    args: &[String],
+) -> Result<Json<ToolkitOutput>, ErrorData> {
+    let run = crate::toolkit::Toolkit::discover()
+        .run(op, &PathBuf::from(project_dir), args)
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+    Ok(Json(ToolkitOutput {
+        summary: crate::toolkit::summarise(op, &run, 200),
+    }))
 }
