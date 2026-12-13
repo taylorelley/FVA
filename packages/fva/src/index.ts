@@ -20,4 +20,5 @@ export * from "./loop.js";
 export * from "./model.js";
 export * from "./repair.js";
 export * from "./review.js";
+export * from "./shim.js";
 export * from "./triage.js";

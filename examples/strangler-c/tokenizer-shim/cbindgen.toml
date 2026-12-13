@@ -1,0 +1,13 @@
+# For users who have cbindgen (FVA does not run it). From this directory:
+#   cbindgen --config cbindgen.toml --output tokenizer.cbindgen.h
+# then compare the prototypes with tokenizer.h. `fva shim --check` keeps
+# lib.rs in step with the header without cbindgen.
+language = "C"
+include_guard = "FVA_SHIM_TOKENIZER_H"
+sys_includes = ["stddef.h", "stdint.h"]
+no_includes = true
+usize_is_size_t = true
+style = "both"
+
+[export]
+exclude = ["Errno", "DOCUMENTED_CODES"]

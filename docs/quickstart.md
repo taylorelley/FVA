@@ -199,6 +199,66 @@ checked):
 node scripts/validate-run-plan.mjs <superswarm-checkout> docs/superagent/plans/port.md
 ```
 
+## 9. Strangler glue: move one C module to Rust
+
+`fva shim` generates a Rust crate that exports one C module's original
+symbols behind its original header, so the module can be switched
+between the legacy C objects and Rust at link time while everything else
+(including the tests) stays as it is. `examples/strangler-c` is a small
+library with two modules; its tokenizer has a generated shim and a
+hand-written `safe.rs`.
+
+```sh
+node packages/fva/dist/cli.js shim --header examples/strangler-c/include/tokenizer.h \
+  --module tokenizer --out examples/strangler-c/tokenizer-shim --free tok_free
+make -C examples/strangler-c test                        # legacy C tokenizer
+make -C examples/strangler-c test IMPL_TOKENIZER=rust    # Rust tokenizer, same output
+# Fails if the generated files drifted from the header:
+node packages/fva/dist/cli.js shim --header examples/strangler-c/include/tokenizer.h \
+  --module tokenizer --out examples/strangler-c/tokenizer-shim --free tok_free --check
+```
+
+What it writes in `--out`:
+
+- `src/lib.rs`: one `#[no_mangle] extern "C"` function per prototype.
+  It checks every argument (null, ptr/len mismatch, length beyond
+  `isize::MAX` bytes, alignment) before any dereference, returns
+  `-EINVAL` on a failed check, and maps the safe API's `Errno` into a
+  documented set of negated Linux errno values. All `unsafe` is here,
+  each block tagged `// fva-unsafe: <module>.<function>.<parameter>`.
+  `#[cfg(kani)]` harnesses check the shim itself.
+- `src/safe.rs`: the safe API, generated once as `todo!()` stubs and
+  never overwritten. This is the part you (or an agent) implement and
+  the provers check; `unsafe` is forbidden in it.
+- `trusted.md`: every unsafe block's id, location, justification, the
+  caller contract it assumes, and the Kani harnesses covering its checks.
+- `fva-shim.mk` (`IMPL_<MODULE> ?= c`, or `rust`) and `fva-shim.cmake`
+  (`option(FVA_<MODULE>_RUST ...)`): the link-time switch.
+- `cbindgen.toml`, for users who have cbindgen; FVA does not run it.
+
+`--check` regenerates in memory and fails when `Cargo.toml`, `lib.rs`,
+`trusted.md`, `cbindgen.toml` or either fragment differs from what the
+header produces, or when `safe.rs` is missing. This keeps header and
+shim in step without cbindgen.
+
+The header subset is deliberately small, and anything outside it is
+rejected with an error naming the declaration:
+
+- integer types (including `size_t` and the `stdint.h` types);
+  `const char *` (a NUL-terminated string); `[const] T *p, size_t n`
+  (a buffer); a lone `T *` (an out-parameter, written only on success);
+  a lone `const T *` (one input value); opaque struct pointers;
+- `int` returns are a status, 0 or a negated errno (`--value <fn>` marks
+  an `int` that is a plain value); other integer returns and `void` need
+  scalar parameters only; `struct T *` returns are constructors (NULL on
+  error); `--free <fn>` names a destructor (`NULL` is a no-op).
+
+The legacy module has to follow the same conventions (negated errno
+values, out-parameters untouched on error) for both builds to behave
+the same; the example's C tests check that. What Kani proves is limited
+to the shim's checks: that a non-null pointer from C is valid is a
+caller contract, recorded as assumed in `trusted.md`.
+
 ## What a verdict does NOT mean
 
 - A legacy assessment (`fva assess`) reports **absence of runtime errors

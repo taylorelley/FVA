@@ -39,6 +39,7 @@ import {
 } from "./assurance.js";
 import { fileURLToPath } from "node:url";
 import { planPortMain } from "./planport.js";
+import { shimCommand } from "./shim.js";
 
 const USAGE = `fva: the Formal Verification Agent harness
 
@@ -64,6 +65,8 @@ Usage:
   fva plan-port --graph <trace.json> [--group dir|tu|map] [--map <file>]
                 [--resolve <file>] [--build <name>] [--source-root <dir>]
                 --out <plan.md> [--json]
+  fva shim --header <h> --module <name> --out <dir> [--free <fn>]... [--value <fn>]...
+           [--check] [--json]
   fva --version | --help
 
 --model-stub replays a recorded model (JSON list of assistant messages);
@@ -430,6 +433,11 @@ async function main(): Promise<void> {
     }
     case "plan-port": {
       planPortMain(flags);
+      return;
+    }
+    case "shim": {
+      // Strangler glue (issue #7): C ABI shim crate for one module.
+      process.exitCode = shimCommand(process.argv.slice(2));
       return;
     }
     default:

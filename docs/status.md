@@ -109,6 +109,20 @@ at each milestone (BUILD_BRIEF.md §6). Last updated: M3 in progress.
   `parseRunPlan` (rev 54c8fc7) via scripts/validate-run-plan.mjs, run
   locally with SUPERSWARM_DIR set (2 more tests, skipped without it).
 
+- **Strangler glue (issue #7):** `fva shim` generates a C ABI shim crate
+  for one module (lib.rs with all `unsafe`, each block tagged and listed
+  in `trusted.md`; `safe.rs` stubs written once; Make and CMake switches;
+  `cbindgen.toml`), and `fva shim --check` fails on drift from the
+  header. Verified locally by packages/fva/test/shim.test.ts (54 tests):
+  parser subset and rejections; `--check` drift detection;
+  `examples/strangler-c` built with the tokenizer in C and in Rust (make
+  with gcc and clang, and CMake), C tests pass with identical output in
+  both; generated crates build warning-free and are rustfmt-clean. The
+  Kani harnesses were only type-checked locally against a stub (Kani is
+  not installed here); `cargo kani` on the example shim runs in CI
+  (generic-example job). cbindgen was not run. The tests compare the
+  example's C test output directly; they do not yet use `fva diff`.
+
 ## Not yet (staged by milestone)
 
 - M6 standard-depth Daikon integration (CR-001) and deep-depth
